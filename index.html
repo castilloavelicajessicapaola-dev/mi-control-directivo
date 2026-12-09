@@ -307,6 +307,8 @@ function solve(data, previous = [], options = {}) {
     details:[],pendingModules:0
   };
   const choices=new Map(), plans=new Map();
+  const seed=options.seed??previous;
+  const seedPlans=savedBlockPlans(seed);
   function setPattern(load,pattern) {
     const pairs=pattern.pairs;
     plans.set(load.id,{configured:loadBlocks(load).join(),blocks:[...Array(pairs).fill(2),...Array(load.count-2*pairs).fill(1)]});
@@ -319,13 +321,15 @@ function solve(data, previous = [], options = {}) {
     const feasible=patterns.filter(pattern=>pattern.capacity===maxCapacity);
     choices.set(load.id,feasible);
     setPattern(load,target.preferred ? feasible.at(-1) : feasible[0]);
+    const saved=seedPlans.get(load.id);
+    if (options.seed && saved?.configured===loadBlocks(load).join()) plans.set(load.id,saved);
   }
   const variants=[...choices.values()].some(patterns=>patterns.length>1) ? 4 : 1;
   const budget=Math.max(1,Math.floor((options.ms??2000)/variants));
   let best, bestScore;
   for (let attempt=0;attempt<variants;attempt++) {
     const model=createModel(data,plans);
-    const candidate=solveBlocks(model,previous,matchFixedSessions(model,fixed.valid),{...options,ms:budget});
+    const candidate=solveBlocks(model,best?.sessions??seed,matchFixedSessions(model,fixed.valid),{...options,ms:budget,attempt});
     const missing=requiredDoubleIssues(model,candidate.sessions);
     if (missing.length) {
       candidate.requiredIssues=missing;
@@ -333,6 +337,7 @@ function solve(data, previous = [], options = {}) {
       if (candidate.status==='complete') candidate.status='partial';
     }
     const counts=scheduleScore(model,candidate.sessions);
+    candidate.rank=counts;
     const difference=bestScore && counts.findIndex((value,i)=>value!==bestScore[i]);
     if (!best || (difference>=0 && counts[difference]>bestScore[difference])) {
       best=candidate;
@@ -419,7 +424,8 @@ function solveBlocks(model, previous, fixedSessions, options) {
   }
   const comparePriority = (a,b)=>Number(b.requiredDouble)-Number(a.requiredDouble)||b.roomPriority-a.roomPriority;
   const deadline = Date.now() + (options.ms ?? 2000);
-  const greedyDeadline=Date.now()+Math.floor((options.ms??2000)*.4);
+  const greedyDeadline=Date.now()+Math.floor((options.ms??2000)*.25);
+  const repairDeadline=Date.now()+Math.floor((options.ms??2000)*.5);
   let timedOut = false;
   let iterations = 0;
   const byResource = new Map(), currentById=new Map();
@@ -465,7 +471,7 @@ function solveBlocks(model, previous, fixedSessions, options) {
       tasksByLoad.get(task.load).push(task);
     }
     for (const row of previous) {
-      if (row.locked || Date.now()>=greedyDeadline) continue;
+      if (row.locked) continue;
       const peers=tasksByLoad.get(row.load)??[];
       const task=peers.find(task=>task.id===row.id&&task.size===row.slots.length&&!currentById.has(task.id)) ??
         peers.find(task=>task.size===row.slots.length&&!currentById.has(task.id));
@@ -489,7 +495,7 @@ function solveBlocks(model, previous, fixedSessions, options) {
     if (index===rows.length) return true;
     let choices=0;
     for (const slot of domains.get(rows[index].id)) {
-      if (Date.now()>=deadline || choices>=10) break;
+      if (Date.now()>=repairDeadline || choices>=10) break;
       if (!possible(slot)) continue;
       choices++;
       push(slot);
@@ -505,13 +511,13 @@ function solveBlocks(model, previous, fixedSessions, options) {
     for (let pass=0;pass<2;pass++) {
       let added=0;
       for (const task of ranked) {
-        if (Date.now()>=deadline) return;
+        if (Date.now()>=repairDeadline) return;
         if (currentById.has(task.id)) continue;
         const slots=domains.get(task.id);
         const free=slots.find(possible);
         if (free) { push(free); remember(); added++; continue; }
         for (const slot of slots) {
-          if (Date.now()>=deadline) return;
+          if (Date.now()>=repairDeadline) return;
           const neighbours=nearby(slot);
           const blockers=neighbours.filter(row=>conflict(model,slot,[row]));
           if (blockers.length>2) continue;
@@ -537,6 +543,51 @@ function solveBlocks(model, previous, fixedSessions, options) {
         }
       }
       if (!added) break;
+    }
+  }
+  function loadSchedule(rows) {
+    while (placed.length) pop();
+    rows.forEach(push);
+  }
+  function refine() {
+    let round=0;
+    while (Date.now()<deadline && best.length<tasks.length) {
+      const previousBest=best;
+      loadSchedule(best);
+      const missing=ordered.filter(task=>!currentById.has(task.id)&&domains.get(task.id).length)
+        .sort((a,b)=>comparePriority(a,b)||a.domain.length-b.domain.length);
+      if (!missing.length) break;
+      const target=missing[round%missing.length];
+      const slotChoices=domains.get(target.id).map(slot=>{
+        const related=nearby(slot);
+        const blockers=related.filter(row=>conflict(model,slot,[row]));
+        return {slot,related,blockers};
+      }).filter(option=>!option.blockers.some(row=>row.locked));
+      slotChoices.sort((a,b)=>a.blockers.length-b.blockers.length||sortCandidates(a.slot,b.slot,round));
+      if (!slotChoices.length) { if (++round>=missing.length*3) break; continue; }
+      const {slot,related,blockers}=slotChoices[(Math.floor(round/missing.length)+options.attempt)%slotChoices.length];
+      const removed=new Set(blockers);
+      const adjacent=related.filter(row=>!row.locked&&row.slots.length&&
+        (row.load===target.load||row.start<slot.end&&slot.start<row.end||row.teacher===slot.teacher&&row.group===slot.group));
+      for (let i=0;i<Math.min(adjacent.length,1+Math.floor(round/missing.length)%5);i++) {
+        removed.add(adjacent[(round+i)%adjacent.length]);
+      }
+      removed.forEach(remove);
+      if (possible(slot)) push(slot);
+      const queue=ordered.filter(task=>!currentById.has(task.id));
+      const displaced=new Set([...removed].map(row=>row.id));
+      queue.sort((a,b)=>comparePriority(a,b)||Number(displaced.has(b.id))-Number(displaced.has(a.id))||
+        a.domain.length-b.domain.length || (round%2 ? a.id.localeCompare(b.id) : b.id.localeCompare(a.id)));
+      for (const task of queue) {
+        if (Date.now()>=deadline) break;
+        const candidates=domains.get(task.id).filter(possible);
+        if (!candidates.length) continue;
+        candidates.sort((a,b)=>sortCandidates(a,b,round+options.attempt));
+        push(candidates[Math.floor(round/3)%Math.min(candidates.length,3)]);
+      }
+      remember();
+      round=previousBest!==best ? 0 : round+1;
+      if (round>=Math.max(20,missing.length*8)) break;
     }
   }
   function search(remaining) {
@@ -566,7 +617,8 @@ function solveBlocks(model, previous, fixedSessions, options) {
   }
   for (let variant=0;best.length<tasks.length&&variant<8&&(variant===0||Date.now()<greedyDeadline);variant++) fastPass(variant);
   if (best.length<tasks.length) improve();
-  if (best.length<tasks.length && !model.errors.length && ordered.length+fixed.valid.length===tasks.length) {
+  if (best.length<tasks.length && ordered.length>60) refine();
+  if (best.length<tasks.length && ordered.length<=60 && !model.errors.length && ordered.length+fixed.valid.length===tasks.length) {
     while (placed.length>fixed.valid.length) pop();
     search(ordered);
   }
@@ -951,10 +1003,11 @@ function changed(event) {
 
 function stopWorker() { worker?.terminate(); worker = undefined; }
 
-function generate() {
+function generate(continueSearch=false) {
   if (worker) { stopWorker(); render(); notify('Generación cancelada.'); return; }
   if (!db.loads.length) { notify('Registra la carga horaria antes de generar.'); return; }
   const revision = db.version;
+  const seed=result?.revision===revision&&result.rank&&result.status!=='complete' ? result : null;
   const active = new Worker(portableWorker);
   worker = active;
   render();
@@ -962,7 +1015,15 @@ function generate() {
     if (worker !== active) return;
     stopWorker();
     if (revision !== db.version) { render(); return; }
-    result = data;
+    if (seed && data.status!=='complete') {
+      const changed=data.rank?.findIndex((value,i)=>value!==seed.rank[i])??-1;
+      if (changed===-1 || data.rank[changed]<seed.rank[changed]) {
+        render();
+        notify('La búsqueda terminó. Sigue disponible la mejor propuesta anterior.');
+        return;
+      }
+    }
+    result = {...data,revision};
     if (data.status === 'complete') {
       try { setSessions(data.sessions, 'Generó un horario completo'); } catch (error) { notify(error.message); }
     }
@@ -970,7 +1031,8 @@ function generate() {
   };
   active.onerror = () => { stopWorker(); render(); notify('No se pudo iniciar el motor de horarios.'); };
   const modules=db.loads.reduce((sum,load)=>sum+load.count,0);
-  active.postMessage({data:db,previous:db.sessions,options:{ms:modules>=180 ? 9000 : 3600,preference}});
+  active.postMessage({data:db,previous:db.sessions,options:{ms:continueSearch&&seed ? 26000 : modules>=180 ? 12000 : 3600,preference,
+    ...(seed ? {seed:seed.sessions} : {})}});
 }
 
 function setSessions(sessions, event, remember = true) {
@@ -985,6 +1047,34 @@ function scheduleSource() {
   return version === 'draft' ? { data:db, sessions:db.sessions, label:'Borrador' } : db.versions.find(row => row.id === version) ?? { data:db, sessions:db.sessions, label:'Borrador' };
 }
 
+function downloadScheduleDiagnostic() {
+  const selectFields=(row,keys)=>Object.fromEntries(keys.filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]]));
+  const sessionFields=['id','load','school','cycle','turn','teacher','group','subject','room','day','slots','row','start','end','locked','blockPlan'];
+  const diagnostic={
+    schools:db.schools.map((row,i)=>({...selectFields(row,['id','cycle','technologyRoom','technologyRoomTeachers']),name:`Plantel ${i+1}`,
+      technologyRoomPriorities:Object.fromEntries(Object.entries(row.technologyRoomPriorities??{}).map(([id,rule])=>[id,{level:rule.level}]))})),
+    turns:db.turns.map((row,i)=>({...selectFields(row,['id','school','days']),name:`Turno ${i+1}`,
+      rows:row.rows.map(slot=>selectFields(slot,['id','start','end','break']))})),
+    teachers:db.teachers.map((row,i)=>({...selectFields(row,['id','travel','availability','availabilityFromSchedule']),name:`Docente ${i+1}`,
+      contracts:Object.fromEntries(Object.entries(row.contracts).map(([id,contract])=>[id,selectFields(contract,['teaching','contracted','reserved','doublePriority'])])),
+      commitments:(row.commitments??[]).map(block=>selectFields(block,['day','start','end']))})),
+    groups:db.groups.map(row=>selectFields(row,['id','name','turn'])),
+    subjects:db.subjects.map(row=>selectFields(row,['id','school','name','type','requiredRoom'])),
+    rooms:db.rooms.map((row,i)=>({...selectFields(row,['id','school','type']),name:`Espacio ${i+1}`})),
+    loads:db.loads.map(row=>selectFields(row,['id','teacher','subject','group','count','room','block','distribution','distinctDays'])),
+    tripleExceptions:(db.tripleExceptions??[]).map(row=>selectFields(row,['school','turn','teacher','group','day','start','end','slots'])),
+    sessions:db.sessions.map(row=>selectFields(row,sessionFields)),
+    proposal:(result?.sessions??[]).map(row=>selectFields(row,sessionFields)),
+    preference
+  };
+  const url=URL.createObjectURL(new Blob([JSON.stringify(diagnostic,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='diagnostico_horario.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 function scheduleResultMarkup(result) {
   const extras=result.details ? [...(result.requiredIssues??[])] : result.pending;
   const groups=(result.details??[]).map(entry=>{
@@ -997,7 +1087,10 @@ function scheduleResultMarkup(result) {
   const errors=result.errors.length ? `<ul>${result.errors.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>` : '';
   const apply=result.status!=='complete'&&result.sessions.length&&!result.errors.some(error=>error.includes('admite')) ?
     btn('Usar propuesta parcial','use-partial',{class:'small',disabled:!!worker}) : '';
-  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}${apply}</div>`;
+  const retry=result.rank&&result.status!=='complete'&&result.sessions.length ?
+    btn('Seguir buscando','continue-generation',{class:'small',disabled:!!worker}) : '';
+  const diagnostic=result.status!=='complete' ? btn('Descargar diagnóstico sin nombres','download-diagnostic',{class:'small'}) : '';
+  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}<div class="inline">${retry}${apply}${diagnostic}</div></div>`;
 }
 
 let technologyTeacher = '';
@@ -1958,6 +2051,8 @@ document.addEventListener('click',event=>{
     scope:()=>modal('Funciones de esta versión','<h3>Disponibles</h3><p class="hint">Configuración de planteles, cargas, disponibilidad, motor de horarios, edición, versiones y bitácora local, impresión y PDF.</p><h3 class="hint">Pendientes</h3><p class="hint">Importación y exportación Excel, comparación de propuestas, cuentas por rol, sincronización entre dispositivos e instalación como PWA.</p>'),
     cfg:()=>{cfg=id;render();}, generate, validate:validateDraft, publish, duplicate, print:()=>window.print(),
     'open-version':()=>{version=id;pickPage('horario');},
+    'continue-generation':()=>generate(true),
+    'download-diagnostic':downloadScheduleDiagnostic,
     'use-partial':()=>{const rows=result.sessions;setSessions(rows,'Aplicó una propuesta parcial');},
     undo:()=>{future.push(copy(db.sessions));result=undefined;setSessions(history.pop(),'Deshizo un cambio del horario',false);},
     redo:()=>{history.push(copy(db.sessions));result=undefined;setSessions(future.pop(),'Rehizo un cambio del horario',false);},
