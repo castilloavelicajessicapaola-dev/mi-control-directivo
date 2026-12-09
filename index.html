@@ -60,6 +60,10 @@ dialog:has(.availability-matrix){width:min(900px,calc(100% - 22px))}
   <dialog id="dialog" aria-labelledby="dialog-title"><form id="form"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-button" type="button" data-action="close" aria-label="Cerrar">×</button></div><div id="fields"></div><div id="form-error" role="alert"></div><div class="dialog-actions"><button class="button" type="button" data-action="close">Cerrar</button><button class="button primary" id="submit">Guardar</button></div></form></dialog>
 <script id="worker-source">'use strict';
 
+function moduleAvailability(teacher, key) {
+  return teacher.availability?.[key] ?? teacher.availabilityFromSchedule?.[key] ?? 'yes';
+}
+
 function createModel(data) {
   const index = key => Object.fromEntries(data[key].map(row => [row.id, row]));
   const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, errors: [], invalidLoads: [], invalidTurns: new Set() };
@@ -108,7 +112,7 @@ function createModel(data) {
         const rows = turn.rows.slice(rowIndex, rowIndex + load.block);
         if (rows.length !== load.block || rows.some((row, i) => row.break || (i && rows[i - 1].end !== row.start))) continue;
         const slots = rows.map(row => row.id);
-        const availability = slots.map(slot => teacher.availability[`${turn.id}|${day}|${slot}`] ?? 'yes');
+        const availability = slots.map(slot => moduleAvailability(teacher,`${turn.id}|${day}|${slot}`));
         const end = rows.at(-1).end;
         if (availability.some(state=>state==='no'||state==='partial') || teacher.commitments.some(block => block.day === day && first.start < minutes(block.end) + teacher.travel && end + teacher.travel > minutes(block.start))) continue;
         domain.push({ day, slots, row: rowIndex, start: first.start, end, preferred: availability.filter(value => value === 'prefer').length });
@@ -581,7 +585,9 @@ let result, worker, messageTimer, editor, move, drag, openRevision;
 let history = [], future = [];
 const model = () => createModel(db);
 const schoolTurns = (source = db, id = school) => source.turns.filter(row => row.school === id);
-const schoolGroups = (source = db) => source.groups.filter(row => schoolTurns(source).some(t => t.id === row.turn));
+const groupOrder = new Intl.Collator('es-MX',{numeric:true,sensitivity:'base'});
+const sortGroups = groups => [...groups].sort((a,b)=>groupOrder.compare(groupKey(a.name),groupKey(b.name)) || groupOrder.compare(a.name,b.name));
+const schoolGroups = (source = db) => sortGroups(source.groups.filter(row => schoolTurns(source).some(t => t.id === row.turn)));
 const schoolTeachers = () => db.teachers.filter(row => row.contracts[school]);
 const schoolRows = key => db[key].filter(row => row.school === school);
 
@@ -656,7 +662,7 @@ function renderSchedule() {
   const turns = schoolTurns(source);
   if (!turns.some(row => row.id === turn)) turn = turns[0]?.id ?? '';
   const currentTurn = get('turns', turn, source);
-  const lists = {group:source.groups.filter(row => row.turn === turn),teacher:source.teachers.filter(row => row.contracts[school]),space:source.rooms.filter(row => row.school === school),school:[]};
+  const lists = {group:sortGroups(source.groups.filter(row => row.turn === turn)),teacher:source.teachers.filter(row => row.contracts[school]),space:source.rooms.filter(row => row.school === school),school:[]};
   const list = lists[view];
   if (!list.some(row => row.id === item)) item = list[0]?.id ?? '';
   const versions = db.versions.filter(row => row.school === school);
@@ -685,7 +691,13 @@ function renderSchedule() {
   const notices = [];
   if (worker) notices.push('<div class="notice" role="status">Buscando un horario compatible con la carga y las restricciones…</div>');
   if (draft && result && (result.errors.length || result.pending.length)) notices.push(`<div class="notice"><strong>${statusText[result.status]}</strong>${result.errors.length ? `<ul>${result.errors.map(error=>`<li>${esc(error)}</li>`).join('')}</ul>` : ''}${result.pending.length ? `<details open><summary>${result.pending.length} sesiones pendientes</summary><ul>${result.pending.map(error=>`<li>${esc(error)}</li>`).join('')}</ul></details>`:''}${result.status !== 'complete' && result.sessions.length && !result.errors.some(error => error.includes('admite')) ? btn('Usar propuesta parcial','use-partial',{class:'small',disabled:!!worker}) : ''}</div>`);
-  if (move) notices.push(`<div class="notice"><strong>${move.swap ? 'Intercambiar sesión' : 'Mover sesión'}</strong><p class="hint">${move.swap ? 'Selecciona otra sesión en la cuadrícula.' : 'Selecciona un módulo de destino. Los destinos compatibles aparecen señalados.'}</p>${btn('Cancelar selección','cancel-move',{class:'small'})}</div>`);
+  if (move) {
+    const moving=db.sessions.find(row=>row.id===move.id);
+    const task=dataModel.tasks[move.id];
+    const hasTarget=moving&&task?.domain.some(slot=>(slot.day!==moving.day||slot.row!==moving.row)&&!conflict(dataModel,placement(task,slot.day,slot.row),db.sessions));
+    const instruction=move.swap?'Selecciona otra sesión en la cuadrícula.':hasTarget?'Selecciona un módulo de destino. Los destinos compatibles aparecen señalados.':'Esta sesión no tiene otro módulo compatible. Revisa la disponibilidad del docente, los cruces y la duración del bloque.';
+    notices.push(`<div class="notice"><strong>${move.swap ? 'Intercambiar sesión' : 'Mover sesión'}</strong><p class="hint">${instruction}</p>${btn('Cancelar selección','cancel-move',{class:'small'})}</div>`);
+  }
   const metadata = `<div class="print-only"><h1 class="print-title">${esc(selected.name)} · ${esc(caption)}</h1><p>${esc(activeCycle)} · ${esc(currentTurn?.name ?? '')} · ${esc(snap.label)}${snap.date ? ` · Vigente desde ${esc(snap.date)}` : ''}</p></div>`;
   return heading + summary + notices.join('') + panel('Cuadrícula semanal', filters + metadata + (currentTurn ? drawGrid(source, currentTurn, filtered, draft) : empty('Agrega un turno en Configuración.')), buttons);
 }
@@ -707,7 +719,7 @@ function drawGrid(source, currentTurn, sessions, editable) {
     if (row.break) return `<tr class="break-row">${header}<td colspan="${currentTurn.days.length}">Receso</td></tr>`;
     return `<tr>${header}${currentTurn.days.map(day => {
       const here = sessions.filter(s => s.day === day && s.slots.includes(row.id));
-      const target = moving && !move.swap && moving.turn === currentTurn.id ? placement(m.tasks[moving.id],day,idx) : null;
+      const target = moving && !move.swap && moving.turn === currentTurn.id && (moving.day!==day||moving.row!==idx) ? placement(m.tasks[moving.id],day,idx) : null;
       const canMove = target && !conflict(m,target,db.sessions);
       return `<td data-day="${day}" data-row="${idx}">${here.map(cards).join('')}${canMove ? `<button type="button" class="button selected slot-target screen-only" data-action="place" data-day="${day}" data-row="${idx}" aria-label="Mover a ${DAYS[day]} a las ${row.start}">Mover aquí</button>` : ''}</td>`;
     }).join('')}</tr>`;
@@ -738,7 +750,8 @@ function renderGroups() {
 function renderTeachers() {
   const rows = schoolTeachers();
   const cleanup = mode==='demo'&&demoTeacherCleanup(db).found.length ? btn('Quitar docentes de prueba','remove-demo-teachers') : '';
-  return labeled('Docentes','Registra horas, disponibilidad semanal y compromisos en otros planteles.',cleanup + btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!school||!!worker})) + panel('Personal docente',rows.length ? table(['Docente','Contratados','Frente a grupo','Reservados','Acciones'],rows.map(row => {
+  const fromSchedule = btn('Tomar disponibilidad del horario','availability-from-schedule',{disabled:!!worker||!db.sessions.some(row=>row.school===school)});
+  return labeled('Docentes','Registra horas, disponibilidad semanal y compromisos en otros planteles.',cleanup + fromSchedule + btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!school||!!worker})) + panel('Personal docente',rows.length ? table(['Docente','Contratados','Frente a grupo','Reservados','Acciones'],rows.map(row => {
     const quota = row.contracts[school];
     return [esc(row.name),quota.contracted,quota.teaching,quota.reserved,`<div class="inline">${btn('Editar','edit-teachers',{id:row.id,class:'small'})}${btn('Disponibilidad','availability',{id:row.id,class:'small'})}</div>`];
   })) : empty('Agrega un docente o vincula a alguien registrado en otro plantel.'),btn('Agregar docente','edit-teachers',{class:'primary',disabled:!school}) + (db.teachers.some(row=>!row.contracts[school]) && school ? btn('Vincular docente','attach-teacher',{class:'small'}) : ''));
@@ -997,11 +1010,63 @@ const availabilityStates = {
 const availableForClass = state => state === 'yes' || state === 'prefer';
 let availabilityDraft;
 
+function inferredAvailability(data, selectedTurn, allowGaps) {
+  const teaching = new Map();
+  const modules = selectedTurn.rows.filter(row=>!row.break);
+  const positions = new Map(modules.map((row,index)=>[row.id,index]));
+  const sessionRows = data.sessions.filter(session=>session.turn===selectedTurn.id&&session.school===selectedTurn.school&&selectedTurn.days.includes(session.day));
+  for (const session of sessionRows) {
+    const rows = session.slots.map(id=>modules[positions.get(id)]);
+    if (!rows.length||rows.some(row=>!row)||pdfMinutes(rows[0].start)!==session.start||pdfMinutes(rows.at(-1).end)!==session.end) continue;
+    if (!teaching.has(session.teacher)) teaching.set(session.teacher,new Map());
+    const days=teaching.get(session.teacher);
+    if (!days.has(session.day)) days.set(session.day,new Set());
+    rows.forEach(row=>days.get(session.day).add(positions.get(row.id)));
+  }
+  let updated=0, gaps=0, manual=0, manualConflicts=0;
+  const teachers=data.teachers.map(teacher=>{
+    const days=teaching.get(teacher.id);
+    if (!days || !teacher.contracts[selectedTurn.school]) return teacher;
+    const availabilityFromSchedule = Object.fromEntries(Object.entries(teacher.availabilityFromSchedule??{}).filter(([key])=>!key.startsWith(`${selectedTurn.id}|`)));
+    for (const day of selectedTurn.days) {
+      const occupied = days.get(day) ?? new Set();
+      const first = Math.min(...occupied), last=Math.max(...occupied);
+      modules.forEach((row,index)=>{
+        const key=`${selectedTurn.id}|${day}|${row.id}`;
+        const isClass=occupied.has(index), isGap=index>first&&index<last&&!isClass;
+        if (isGap) gaps++;
+        if (Object.hasOwn(teacher.availability??{},key)) {
+          manual++;
+          if (isClass&&!availableForClass(teacher.availability[key])) manualConflicts++;
+        }
+        availabilityFromSchedule[key]=isClass?'yes':isGap?(allowGaps?'yes':'partial'):'no';
+      });
+    }
+    updated++;
+    return {...teacher,availabilityFromSchedule};
+  });
+  return {teachers,updated,gaps,manual,manualConflicts};
+}
+
+function useScheduleAvailability() {
+  const turns=schoolTurns().filter(turn=>db.sessions.some(row=>row.school===school&&row.turn===turn.id));
+  if (!turns.length) return;
+  modal('Tomar disponibilidad del horario',`${fields(select('Turno','derive-turn',turns,turn))}<p class="hint">Se usarán las sesiones del borrador actual. Los módulos con clase se marcan disponibles. Los huecos entre la primera y la última clase del día quedan parciales. Los demás módulos quedan no disponibles. Se respetan los cambios manuales.</p><label class="inline hint"><input type="checkbox" name="allow-gaps"> Habilitar también los huecos entre clases para mover sesiones</label>`,form=>{
+    const selected=get('turns',form.get('derive-turn'));
+    if (!selected||selected.school!==school) throw new Error('Elige un turno de este plantel.');
+    const summary=inferredAvailability(db,selected,form.has('allow-gaps'));
+    if (!summary.updated) throw new Error('El turno no tiene sesiones compatibles con sus módulos actuales.');
+    db.teachers=summary.teachers;
+    changed(`Tomó la disponibilidad de ${summary.updated} docentes del horario · ${selected.name}`);
+    notify(`${summary.updated} docentes actualizados. ${summary.gaps} huecos detectados.${summary.manual?` Se respetaron ${summary.manual} marcas manuales.`:''}${summary.manualConflicts?` Revisa ${summary.manualConflicts} marcas manuales que bloquean clases ya programadas.`:''}`);
+  },'Aplicar disponibilidad');
+}
+
 function availabilityMatrix(turn, data) {
   if (!turn) return empty('Configura un turno para mostrar la disponibilidad semanal.');
   const modules = turn.rows.filter(row=>!row.break);
   const stateAt = (day, row) => {
-    const state = data.availability[`${turn.id}|${day}|${row.id}`];
+    const state = moduleAvailability(data,`${turn.id}|${day}|${row.id}`);
     return Object.hasOwn(availabilityStates,state) ? state : 'yes';
   };
   const heads = turn.days.map(day=>{
@@ -1032,7 +1097,7 @@ function updateAvailability(key, wholeDay = false) {
   const turn = get('turns',$('#fields').dataset.turn);
   const editMode = $('[name=availability-mode]').value;
   const keys = wholeDay ? turn.rows.filter(row=>!row.break).map(row=>`${turn.id}|${key}|${row.id}`) : [key];
-  const current = item => availabilityDraft.availability[item] ?? 'yes';
+  const current = item => moduleAvailability(availabilityDraft,item);
   const cycle = {yes:'no',no:'partial',partial:'yes',prefer:'no'};
   const value = editMode !== 'cycle' ? editMode : wholeDay ? (keys.every(item=>availableForClass(current(item)))?'no':'yes') : cycle[current(key)] ?? 'yes';
   keys.forEach(item=>{availabilityDraft.availability[item]=value;});
@@ -1054,7 +1119,8 @@ function availability(id, choose) {
   const legend = Object.entries(availabilityStates).map(([state,info])=>`<span><b class="availability-${state}" aria-hidden="true">${info.symbol}</b>${info.label}</span>`).join('');
   const matrix = `<div class="availability-scroll" id="availability-grid" tabindex="0" aria-label="Cuadrícula de disponibilidad semanal">${availabilityMatrix(selected,data)}</div>${selected?`<div class="availability-legend">${legend}</div><p class="small-text muted">El generador usa los módulos disponibles y preferidos. Los parciales requieren revisión.</p>`:''}<p id="availability-feedback" class="visually-hidden" role="status"></p>`;
   const row = (block,i) => `<div class="edit-row"><select data-commit-index="${i}" data-field="day" aria-label="Día del compromiso">${options(DAYS.map((name,id)=>({id,name})),block.day)}</select><input required aria-label="Inicio del compromiso" type="time" data-commit-index="${i}" data-field="start" value="${esc(block.start)}"><input required aria-label="Fin del compromiso" type="time" data-commit-index="${i}" data-field="end" value="${esc(block.end)}">${btn('Quitar','remove-commit',{id:i,class:'small'})}</div>`;
-  const tools = selected ? `<div class="fields">${select('Turno del plantel','availability-turn',turns,selected.id)}${select('Al tocar un módulo','availability-mode',modes,previousMode)}</div><p class="hint small-text">Toca una celda para cambiar su estado o el encabezado para aplicar el cambio a todo el día.</p>` : '';
+  const inferred = selected && Object.keys(data.availabilityFromSchedule??{}).some(key=>key.startsWith(`${selected.id}|`));
+  const tools = selected ? `<div class="fields">${select('Turno del plantel','availability-turn',turns,selected.id)}${select('Al tocar un módulo','availability-mode',modes,previousMode)}</div><p class="hint small-text">${inferred?'Disponibilidad base tomada del horario. Las marcas manuales tienen prioridad. ':''}Toca una celda para cambiar su estado o el encabezado para aplicar el cambio a todo el día.</p>` : '';
   const copyTools = selected && dayOptions.length>1 ? `<details class="availability-copy"><summary>Copiar disponibilidad de un día a otro</summary><div class="inline">${select('Copiar desde','from-day',dayOptions)}${select('Copiar hacia','to-day',dayOptions,dayOptions[1].id)}${btn('Copiar día','copy-day',{id:`${id}|${selected.id}`,class:'small'})}</div></details>` : '';
   modal(`Disponibilidad · ${teacher.name}`,`${tools}${matrix}${copyTools}<div class="edit-rows"><h3>Compromisos en otros planteles</h3>${data.commitments.map(row).join('')}<div>${btn('Agregar compromiso','add-commit',{id:`${id}|${selected?.id??''}`,class:'small'})}</div></div>`,()=>{
     if (data.commitments.some(block=>!block.start||!block.end||block.start>=block.end)) throw new Error('Revisa las horas de inicio y fin de los compromisos.');
@@ -1199,12 +1265,13 @@ document.addEventListener('click',event=>{
       $('#pdf-check').focus({preventScroll:true});
     },
     availability:()=>{availabilityDraft=undefined;availability(id);},
+    'availability-from-schedule':useScheduleAvailability,
     'availability-day':()=>updateAvailability(id,true),
     'availability-cell':()=>updateAvailability(id),
     'copy-day':()=>{
       const [teacher,targetTurn]=id.split('|');
       const form=new FormData($('#form')), from=Number(form.get('from-day')), to=Number(form.get('to-day'));
-      for(const row of get('turns',targetTurn).rows.filter(row=>!row.break)) availabilityDraft.availability[`${targetTurn}|${to}|${row.id}`]=availabilityDraft.availability[`${targetTurn}|${from}|${row.id}`]??'yes';
+      for(const row of get('turns',targetTurn).rows.filter(row=>!row.break)) availabilityDraft.availability[`${targetTurn}|${to}|${row.id}`]=moduleAvailability(availabilityDraft,`${targetTurn}|${from}|${row.id}`);
       availability(teacher,targetTurn);
     },
     'add-commit':()=>{availabilityDraft.commitments.push({day:0,start:'07:00',end:'07:50'});availability(...id.split('|'));},
