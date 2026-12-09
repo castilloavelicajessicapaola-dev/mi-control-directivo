@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <style>:root{color-scheme:light;--ink:#14243b;--muted:#50637a;--line:#dce5ee;--bg:#f4f7fb;--nav:#12273e;--teal:#08796e;--ice:#e9f6f4;--white:#fff;--shadow:0 2px 9px #233b5510;font-family:'Segoe UI',system-ui,sans-serif;color:var(--ink);background:var(--bg)}
 [hidden]{display:none!important}
+.room-teachers{margin:16px 0 0;padding:10px 12px;border:1px solid #cad8e4;border-radius:9px}.room-teachers legend{font-weight:700;padding:0 5px}.room-teacher-list{display:grid;gap:5px;max-height:180px;overflow:auto;padding:6px 3px}.room-teacher-list .inline{align-items:center;flex-wrap:nowrap}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 dialog:has(.availability-matrix){width:min(900px,calc(100% - 22px))}
 .availability-scroll{margin-top:14px;max-height:min(45vh,480px);overflow:auto;border:1px solid #cad8e4;border-radius:11px}
@@ -64,6 +65,16 @@ function moduleAvailability(teacher, key) {
   return teacher.availability?.[key] ?? teacher.availabilityFromSchedule?.[key] ?? 'yes';
 }
 
+function isTechnology(name) {
+  const normalized = String(name??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  return /^(?:tec|tecnol|tecnologia)(?: [123]| i{1,3})?$/.test(normalized);
+}
+
+function technologyRoomPolicy(school, subject, teacherId) {
+  if (!school?.technologyRoom || !isTechnology(subject?.name)) return null;
+  return {room:school.technologyRoom, uses:!Array.isArray(school.technologyRoomTeachers)||school.technologyRoomTeachers.includes(teacherId)};
+}
+
 function loadBlocks(load) {
   if (Array.isArray(load.distribution)) return load.distribution.length&&load.distribution.every(size=>size===1||size===2)&&load.distribution.reduce((sum,size)=>sum+size,0)===load.count ? [...load.distribution].sort((a,b)=>b-a) : [];
   return [1,2].includes(load.block)&&Number.isInteger(load.count)&&load.count>0&&load.count%load.block===0 ? Array(load.count/load.block).fill(load.block) : [];
@@ -91,8 +102,10 @@ function createModel(data) {
     const turn = model.turns[group?.turn];
     const school = model.schools[turn?.school];
     const room = model.rooms[load.room];
+    const tech = technologyRoomPolicy(school,subject,load.teacher);
+    const wrongSpace = tech ? (tech.uses ? load.room!==tech.room : load.room===tech.room) : (subject?.type&&room?.type!==subject.type)||(subject?.requiredRoom&&load.room!==subject.requiredRoom);
     const description = `${teacher?.name ?? 'Docente'} · ${subject?.name ?? 'Materia'} · ${group?.name ?? 'Grupo'}`;
-    if (!teacher || !school || !subject || model.invalidTurns.has(turn.id) || subject.school !== school.id || (load.room && room?.school !== school.id) || (subject.type && room?.type !== subject.type) || (subject.requiredRoom && load.room!==subject.requiredRoom)) {
+    if (!teacher || !school || !subject || model.invalidTurns.has(turn.id) || subject.school !== school.id || (load.room && room?.school !== school.id) || wrongSpace) {
       model.errors.push(`Carga ${group?.name ?? load.group} · ${subject?.name ?? 'materia'}: revisa docente, plantel y tipo de espacio.`);
       model.invalidLoads.push(description);
       continue;
@@ -453,8 +466,7 @@ function planPdfImport(data, entries, pages, target, makeId) {
     if (!groups.length) { next.groups.push(group); counts.groups++; }
     const label = entry.subject.trim() || 'Materia por confirmar';
     const subjectMatches = lookup('subjects','name',label).filter(subject=>subject.school===target.school);
-    const technologyRoom = isTechnology(label) ? next.rooms.find(row=>row.id===next.schools.find(campus=>campus.id===target.school)?.technologyRoom&&row.school===target.school) : null;
-    const subject = subjectMatches[0] ?? {id:makeId(),school:target.school,name:label,type:technologyRoom?.type??'',requiredRoom:technologyRoom?.id};
+    const subject = subjectMatches[0] ?? {id:makeId(),school:target.school,name:label,type:''};
     if (!subjectMatches.length) { next.subjects.push(subject); counts.subjects++; }
     const existing = next.sessions.find(session=>session.turn===turn.id&&session.day===entry.day&&session.slots.includes(turn.rows[row].id)&&session.teacher===teacher.id&&session.group===group.id&&session.subject===subject.id);
     const key = `${teacher.id}|${group.id}|${subject.id}|${entry.day}|${row}`;
@@ -462,7 +474,9 @@ function planPdfImport(data, entries, pages, target, makeId) {
     let load = next.loads.find(load=>load.teacher===teacher.id&&load.group===group.id&&load.subject===subject.id);
     if (load?.distribution || load?.block===2) { report('La asignación ya tiene una distribución semanal. Revísala antes de incorporar una sesión adicional.'); continue; }
     if (!load) {
-      load = {id:makeId(),teacher:teacher.id,group:group.id,subject:subject.id,count:0,block:1,room:subject.requiredRoom??''};
+      const policy=technologyRoomPolicy(next.schools.find(row=>row.id===target.school),subject,teacher.id);
+      const room=policy ? (policy.uses?policy.room:'') : subject.requiredRoom??'';
+      load = {id:makeId(),teacher:teacher.id,group:group.id,subject:subject.id,count:0,block:1,room};
       next.loads.push(load);
     }
     const taken = new Set([...next.sessions.filter(session=>session.load===load.id).map(session=>session.id),...imported.filter(session=>session.load===load.id).map(session=>session.id)]);
@@ -677,7 +691,11 @@ function renderSchedule() {
   const turns = schoolTurns(source);
   if (!turns.some(row => row.id === turn)) turn = turns[0]?.id ?? '';
   const currentTurn = get('turns', turn, source);
-  const lists = {group:sortGroups(source.groups.filter(row => row.turn === turn)),teacher:source.teachers.filter(row => row.contracts[school]),space:source.rooms.filter(row => row.school === school),school:[]};
+  const selected = get('schools',school,source);
+  const technologyView = view === 'technologyRoom';
+  const technologyRoomId = selected?.technologyRoom ?? source.subjects.find(row=>row.school===school&&isTechnology(row.name)&&row.requiredRoom)?.requiredRoom;
+  const technologyRoom = source.rooms.find(row=>row.id===technologyRoomId&&row.school===school);
+  const lists = {group:sortGroups(source.groups.filter(row => row.turn === turn)),teacher:source.teachers.filter(row => row.contracts[school]),space:source.rooms.filter(row => row.school === school),school:[],technologyRoom:[]};
   const list = lists[view];
   if (!list.some(row => row.id === item)) item = list[0]?.id ?? '';
   const versions = db.versions.filter(row => row.school === school);
@@ -689,20 +707,21 @@ function renderSchedule() {
   const schoolSessions = snap.sessions.filter(row => row.school === school);
   const errors = draft ? [...dataModel.errors, ...reviewed.errors] : [];
   const complete = draft ? schoolTasks.length > 0 && errors.length === 0 && schoolTasks.every(task => reviewed.valid.some(row => row.id === task.id)) : true;
-  const filtered = schoolSessions.filter(row => row.turn === turn && (view === 'school' || (view === 'space' ? row.room : row[view]) === item));
-  const selected = get('schools',school,source);
-  const caption = view === 'school' ? 'Horario general' : (list.find(row => row.id === item)?.name ?? 'Sin registros');
+  const filtered = schoolSessions.filter(row => row.turn === turn && (technologyView ? Boolean(technologyRoom&&row.room===technologyRoom.id) : view === 'school' || (view === 'space' ? row.room : row[view]) === item));
+  const caption = technologyView ? technologyRoom?.name ?? 'Aula de Tecnología' : view === 'school' ? 'Horario general' : (list.find(row => row.id === item)?.name ?? 'Sin registros');
   const metric = (sym, value, label) => `<div class="metric"><span class="metric-icon">${icon(sym)}</span><div><strong>${value}</strong><span>${label}</span></div></div>`;
   const total = schoolTasks.reduce((sum, task) => sum + task.size, 0);
   const assigned = schoolSessions.reduce((sum, task) => sum + task.slots.length, 0);
   const actions = (draft && selected ? btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!!worker}) : '') + btn('Imprimir / PDF','print',{icon:'print',disabled:!currentTurn || !filtered.length || !!move}) + (draft ? btn(worker ? 'Cancelar generación' : 'Generar horario','generate',{icon:'play',class:'primary',disabled:!db.loads.length}) : btn('Duplicar como borrador','duplicate',{class:'primary'}));
   const heading = labeled('Horarios escolares', 'Genera, revisa y ajusta la semana de cada grupo y docente.', actions);
   if (!selected) return heading + panel('Configura tu primer plantel', `<div class="panel-body"><p class="hint">Agrega una escuela y su turno para empezar a registrar grupos y docentes.</p></div>`, btn('Agregar escuela','edit-schools',{class:'primary'}));
-  const filters = `<div class="filters screen-only"><label>Turno<select id="turn-filter">${options(turns,turn)}</select></label><label>Consultar por<select id="view-filter">${options([{id:'group',name:'Grupo'},{id:'teacher',name:'Docente'},{id:'space',name:'Espacio'},{id:'school',name:'Plantel'}],view)}</select></label>${list.length ? `<label>${{group:'Grupo',teacher:'Docente',space:'Espacio'}[view]}<select id="item-filter">${options(list,item)}</select></label>` : ''}<label>Versión<select id="version-filter">${options([{id:'draft',label:'Borrador'},...versions],version,row=>row.label)}</select></label>${draft ? `<label>Preferencia<select id="preference">${options([{id:'spread',name:'Repartir sesiones'},{id:'gaps',name:'Reducir huecos'},{id:'days',name:'Concentrar días'}],preference)}</select></label>`:''}</div>`;
+  const filters = `<div class="filters screen-only"><label>Turno<select id="turn-filter">${options(turns,turn)}</select></label><label>Consultar por<select id="view-filter">${options([{id:'group',name:'Grupo'},{id:'teacher',name:'Docente'},{id:'space',name:'Espacio'},{id:'technologyRoom',name:'Aula de Tecnología'},{id:'school',name:'Plantel'}],view)}</select></label>${list.length ? `<label>${{group:'Grupo',teacher:'Docente',space:'Espacio'}[view]}<select id="item-filter">${options(list,item)}</select></label>` : ''}<label>Versión<select id="version-filter">${options([{id:'draft',label:'Borrador'},...versions],version,row=>row.label)}</select></label>${draft ? `<label>Preferencia<select id="preference">${options([{id:'spread',name:'Repartir sesiones'},{id:'gaps',name:'Reducir huecos'},{id:'days',name:'Concentrar días'}],preference)}</select></label>`:''}</div>`;
   const showStatus = worker ? 'Generando…' : complete ? statusText.complete : result && result.status !== 'complete' && draft ? statusText[result.status] : statusText.draft;
   const badge = `<span class="status ${complete ? 'good' : errors.length || result?.pending?.length ? 'warn' : ''}">${showStatus}</span>`;
   const buttons = `<div class="actions">${badge}${draft ? btn('Validar','validate',{class:'small',disabled:!!worker}) + btn('Publicar versión','publish',{class:'small',disabled:!complete || !!worker}) + btn('Deshacer','undo',{class:'small',disabled:!history.length || !!worker}) + btn('Rehacer','redo',{class:'small',disabled:!future.length || !!worker}) : ''}</div>`;
-  const summary = `<div class="summary">${metric('layers',schoolGroups(source).length,'Grupos del plantel')}${metric('users',source.teachers.filter(row => row.contracts[school]).length,'Docentes del plantel')}${metric('clipboard',draft ? `${assigned} / ${total}` : assigned,'Módulos programados')}</div>`;
+  const occupied = technologyView ? new Set(filtered.flatMap(row=>row.slots.map(slot=>`${row.day}|${slot}`))).size : 0;
+  const capacity = currentTurn ? currentTurn.days.length*currentTurn.rows.filter(row=>!row.break).length : 0;
+  const summary = technologyView ? (technologyRoom ? `<div class="summary">${metric('layers',new Set(filtered.map(row=>row.group)).size,'Grupos con reserva')}${metric('users',new Set(filtered.map(row=>row.teacher)).size,'Docentes con reserva')}${metric('clipboard',`${occupied} / ${capacity}`,'Módulos ocupados del turno')}</div>` : '') : `<div class="summary">${metric('layers',schoolGroups(source).length,'Grupos del plantel')}${metric('users',source.teachers.filter(row => row.contracts[school]).length,'Docentes del plantel')}${metric('clipboard',draft ? `${assigned} / ${total}` : assigned,'Módulos programados')}</div>`;
   const notices = [];
   if (worker) notices.push('<div class="notice" role="status">Buscando un horario compatible con la carga y las restricciones…</div>');
   if (draft && result && (result.errors.length || result.pending.length)) notices.push(`<div class="notice"><strong>${statusText[result.status]}</strong>${result.errors.length ? `<ul>${result.errors.map(error=>`<li>${esc(error)}</li>`).join('')}</ul>` : ''}${result.pending.length ? `<details open><summary>${result.pending.length} sesiones pendientes</summary><ul>${result.pending.map(error=>`<li>${esc(error)}</li>`).join('')}</ul></details>`:''}${result.status !== 'complete' && result.sessions.length && !result.errors.some(error => error.includes('admite')) ? btn('Usar propuesta parcial','use-partial',{class:'small',disabled:!!worker}) : ''}</div>`);
@@ -714,7 +733,8 @@ function renderSchedule() {
     notices.push(`<div class="notice"><strong>${move.swap ? 'Intercambiar sesión' : 'Mover sesión'}</strong><p class="hint">${instruction}</p>${btn('Cancelar selección','cancel-move',{class:'small'})}</div>`);
   }
   const metadata = `<div class="print-only"><h1 class="print-title">${esc(selected.name)} · ${esc(caption)}</h1><p>${esc(activeCycle)} · ${esc(currentTurn?.name ?? '')} · ${esc(snap.label)}${snap.date ? ` · Vigente desde ${esc(snap.date)}` : ''}</p></div>`;
-  return heading + summary + notices.join('') + panel('Cuadrícula semanal', filters + metadata + (currentTurn ? drawGrid(source, currentTurn, filtered, draft) : empty('Agrega un turno en Configuración.')), buttons);
+  const grid = technologyView&&!technologyRoom ? empty(draft?'Selecciona el espacio en Carga horaria → Configurar bloques de todas las materias.':'Esta versión se publicó antes de configurar el aula de Tecnología.') : currentTurn ? (technologyView&&!filtered.length ? empty('El aula no tiene reservas en este turno.') : '') + drawGrid(source, currentTurn, filtered, draft) : empty('Agrega un turno en Configuración.');
+  return heading + summary + notices.join('') + panel(technologyView ? caption : 'Cuadrícula semanal', filters + metadata + grid, buttons);
 }
 
 function drawGrid(source, currentTurn, sessions, editable) {
@@ -822,9 +842,7 @@ function reconcileBlocks(data, ids) {
 }
 
 const pairedBlocks = count=>[...Array(Math.floor(count/2)).fill(2),...(count%2?[1]:[])];
-const isTechnology = name => /^(?:tec|tecnol|tecnologia)(?: [123]| i{1,3})?$/.test(pdfKey(name));
-
-function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid, scope) {
+function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid, scope, roomTeachers) {
   const next=copy(data), pending=[], changedIds=[];
   const campus=next.schools.find(row=>row.id===schoolId);
   if (!campus) throw new Error('Selecciona un plantel.');
@@ -835,20 +853,25 @@ function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid, sco
     if (!room) { room={id:makeId(),school:schoolId,name:roomName.trim(),type:'Aula'};next.rooms.push(room); }
   }
   if (!room) throw new Error('Selecciona un espacio del plantel.');
+  const previousRoom=campus.technologyRoom;
   campus.weeklyPairs=true;
   campus.technologyRoom=room.id;
+  if (roomTeachers) campus.technologyRoomTeachers=[...new Set(roomTeachers)].filter(id=>next.teachers.some(row=>row.id===id&&row.contracts[schoolId]));
   const turns = new Map(next.turns.filter(row=>row.school===schoolId).map(row=>[row.id,row]));
   const groups = new Map(next.groups.filter(row=>turns.has(row.turn)).map(row=>[row.id,row]));
   for (const subject of next.subjects.filter(row=>row.school===schoolId)) {
     const technology=isTechnology(subject.name);
+    const formerRequiredRoom=subject.requiredRoom;
     delete subject.defaultDistribution;
     delete subject.defaultDistinctDays;
-    if (technology) { subject.requiredRoom=room.id; subject.type=room.type; }
+    if (technology) delete subject.requiredRoom;
     const byGroup=new Map();
     for (const load of next.loads.filter(row=>row.subject===subject.id&&groups.has(row.group))) {
       if (technology) {
-        load.room=room.id;
-        next.sessions.filter(row=>row.load===load.id).forEach(row=>{row.room=room.id;});
+        const policy=technologyRoomPolicy(campus,subject,load.teacher);
+        if (policy.uses) load.room=room.id;
+        else if ([room.id,previousRoom,formerRequiredRoom].includes(load.room)) load.room='';
+        next.sessions.filter(row=>row.load===load.id).forEach(row=>{row.room=load.room;});
       }
       if (!byGroup.has(load.group)) byGroup.set(load.group,[]);
       byGroup.get(load.group).push(load);
@@ -881,18 +904,23 @@ function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid, sco
     const name = entry=>`${next.groups.find(group=>group.id===entry.group)?.name} · ${next.teachers.find(teacher=>teacher.id===entry.teacher)?.name}`;
     clashes.push(`${DAYS[row.day]} ${clock(Math.max(row.start,other.start))}–${clock(Math.min(row.end,other.end))}: ${name(row)} / ${name(other)}.`);
   }
-  return {next,room,pending,clashes,updated:changedIds.length};
+  const technologyModules=next.loads.filter(load=>load.room===room.id&&groups.has(load.group)&&isTechnology(next.subjects.find(subject=>subject.id===load.subject)?.name)).reduce((sum,load)=>sum+load.count,0);
+  return {next,room,pending,clashes,technologyModules,updated:changedIds.length};
 }
 
 function rememberRuleReview(plan) {
   const details = (title,items)=>items.length?`<details class="hint" open><summary>${esc(title)} (${items.length})</summary><ul>${items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></details>`:'';
-  loadRuleReview={school,html:`<div class="notice"><p>${plan.updated} asignaciones configuradas. El aula compartida de Tecnología es <strong>${esc(plan.room.name)}</strong>.</p>${details('Distribuciones que requieren revisión',plan.pending)}${details('Cruces en el aula compartida',plan.clashes)}${plan.pending.length||plan.clashes.length?'<p class="hint">Revisa los cruces y genera un borrador compatible cuando estés lista.</p>':''}</div>`};
+  loadRuleReview={school,html:`<div class="notice"><p>${plan.updated} asignaciones configuradas. Se reservan ${plan.technologyModules} módulos de Tecnología en <strong>${esc(plan.room.name)}</strong>.</p>${details('Distribuciones que requieren revisión',plan.pending)}${details('Cruces en el aula compartida',plan.clashes)}${plan.pending.length||plan.clashes.length?'<p class="hint">Revisa los cruces y genera un borrador compatible cuando estés lista.</p>':''}</div>`};
 }
 
 function openSubjectRules() {
-  const existing=get('schools',school)?.technologyRoom??schoolRows('subjects').find(row=>isTechnology(row.name)&&row.requiredRoom)?.requiredRoom;
-  modal('Configurar bloques de todas las materias',`<p class="hint">Las materias con más de dos módulos semanales por grupo se distribuyen en bloques dobles, con una sesión individual si la carga es impar. Por ejemplo, 3 se distribuye en <strong>2 + 1</strong>, 5 en <strong>2 + 2 + 1</strong> y 6 en <strong>2 + 2 + 2</strong>. Los bloques quedan en días distintos.</p>${fields(select('Aula compartida de Tecnología','rule-room',schoolRows('rooms'),existing,'Crear un aula')+input('Nombre si creas un aula','rule-room-name','Aula de Tecnología','text','maxlength="80"'))}<p class="hint">Las horas del borrador se conservan y las materias que requieren ajustes aparecen en la revisión.</p>`,form=>{
-    const plan=configureSubjectRules(db,school,form.get('rule-room'),form.get('rule-room-name'));
+  const campus=get('schools',school);
+  const existing=campus?.technologyRoom??schoolRows('subjects').find(row=>isTechnology(row.name)&&row.requiredRoom)?.requiredRoom;
+  const ids=new Set(db.loads.filter(load=>isTechnology(get('subjects',load.subject)?.name)&&get('turns',get('groups',load.group)?.turn)?.school===school).map(load=>load.teacher));
+  const teachers=schoolTeachers().filter(row=>ids.has(row.id)).sort((a,b)=>groupOrder.compare(a.name,b.name));
+  const teacherChecks=teachers.length?`<fieldset class="room-teachers"><legend>Docentes que usan el aula de Tecnología</legend><p class="hint small-text">Desmarca a quienes imparten la materia en otro salón. Solo los seleccionados reservarán el aula compartida.</p><div class="room-teacher-list">${teachers.map(row=>`<label class="inline"><input type="checkbox" name="technology-room-teacher" value="${esc(row.id)}" ${!Array.isArray(campus.technologyRoomTeachers)||campus.technologyRoomTeachers.includes(row.id)?'checked':''}>${esc(row.name)}</label>`).join('')}</div></fieldset>`:'<p class="hint">Podrás seleccionar docentes para el aula cuando tengan una asignación de Tecnología.</p>';
+  modal('Configurar bloques de todas las materias',`<p class="hint">Las materias con más de dos módulos semanales por grupo se distribuyen en bloques dobles, con una sesión individual si la carga es impar. Los bloques quedan en días distintos.</p>${fields(select('Aula compartida de Tecnología','rule-room',schoolRows('rooms'),existing,'Crear un aula')+input('Nombre si creas un aula','rule-room-name','Aula de Tecnología','text','maxlength="80"'))}${teacherChecks}<p class="hint">Las horas del borrador se conservan y las materias que requieren ajustes aparecen en la revisión.</p>`,form=>{
+    const plan=configureSubjectRules(db,school,form.get('rule-room'),form.get('rule-room-name'),uid,undefined,form.getAll('technology-room-teacher'));
     db=plan.next;
     rememberRuleReview(plan);
     changed(`Configuró los bloques de todas las materias · aula compartida de Tecnología ${plan.room.name}`);
@@ -1060,10 +1088,7 @@ function edit(kind,id) {
       if (!record.days.length || !record.rows.some(slot=>!slot.break) || record.rows.some((slot,i)=>!slot.name||slot.start>=slot.end||(i&&record.rows[i-1].end>slot.start))) throw new Error('Selecciona días y escribe módulos y recesos con horas consecutivas o separadas, ordenadas y sin traslapes.');
     }
     if (kind === 'subjects' || kind === 'rooms') record.type = values.type;
-    if (kind==='subjects' && isTechnology(record.name) && get('schools',school)?.technologyRoom) {
-      const required=get('rooms',get('schools',school).technologyRoom);
-      if (required) { record.requiredRoom=required.id; record.type=required.type; }
-    }
+    if (kind==='subjects' && isTechnology(record.name) && get('schools',school)?.technologyRoom) delete record.requiredRoom;
     if (kind === 'groups') Object.assign(record,{turn:values.turn,color:color(values.color)});
     if (kind === 'teachers') {
       const contracted = Number(values.contracted), teaching = Number(values.teaching), reserved = Number(values.reserved);
@@ -1071,13 +1096,15 @@ function edit(kind,id) {
       Object.assign(record,{travel:Number(values.travel),contracts:{...record.contracts,[school]:{contracted,teaching,reserved}},availability:record.availability??{},commitments:record.commitments??[]});
     }
     if (kind === 'loads') {
-      const count = Number(values.count), block = Number(values.block), subject = get('subjects',values.subject), room = get('rooms',subject?.requiredRoom||values.room);
+      const count = Number(values.count), block = Number(values.block), subject = get('subjects',values.subject);
+      const policy=technologyRoomPolicy(get('schools',school),subject,values.teacher);
+      const room=get('rooms',policy ? (policy.uses?policy.room:values.room===policy.room?'':values.room) : subject?.requiredRoom||values.room);
       const text=values.distribution.trim();
       if (text&&!/^[12](?:\s*\+\s*[12])*$/.test(text)) throw new Error('Escribe bloques de 1 o 2 separados por +, por ejemplo 2 + 1.');
       const automatic=get('schools',school)?.weeklyPairs&&count>2;
       const distribution=text?text.split('+').map(Number):automatic?pairedBlocks(count):subject?.defaultDistribution;
       if (distribution ? distribution.reduce((sum,size)=>sum+size,0)!==count : count%block) throw new Error('La distribución o duración de los bloques debe coincidir con los módulos semanales.');
-      if (subject?.type && room?.type !== subject.type) throw new Error(`Selecciona un espacio de tipo ${subject.type}.`);
+      if (!policy && subject?.type && room?.type !== subject.type) throw new Error(`Selecciona un espacio de tipo ${subject.type}.`);
       if (db.loads.some(load=>load.id!==record.id&&load.teacher===values.teacher&&load.group===values.group&&load.subject===values.subject)) throw new Error('La asignación ya existe. Edita su carga semanal.');
       Object.assign(record,{teacher:values.teacher,subject:values.subject,group:values.group,room:room?.id??'',count,block,distribution,distinctDays:form.has('distinct-days')||(!text&&(automatic||Boolean(subject?.defaultDistinctDays)))});
     }
