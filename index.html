@@ -64,6 +64,11 @@ function moduleAvailability(teacher, key) {
   return teacher.availability?.[key] ?? teacher.availabilityFromSchedule?.[key] ?? 'yes';
 }
 
+function loadBlocks(load) {
+  if (Array.isArray(load.distribution)) return load.distribution.length&&load.distribution.every(size=>size===1||size===2)&&load.distribution.reduce((sum,size)=>sum+size,0)===load.count ? [...load.distribution].sort((a,b)=>b-a) : [];
+  return [1,2].includes(load.block)&&Number.isInteger(load.count)&&load.count>0&&load.count%load.block===0 ? Array(load.count/load.block).fill(load.block) : [];
+}
+
 function createModel(data) {
   const index = key => Object.fromEntries(data[key].map(row => [row.id, row]));
   const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, errors: [], invalidLoads: [], invalidTurns: new Set() };
@@ -87,15 +92,16 @@ function createModel(data) {
     const school = model.schools[turn?.school];
     const room = model.rooms[load.room];
     const description = `${teacher?.name ?? 'Docente'} · ${subject?.name ?? 'Materia'} · ${group?.name ?? 'Grupo'}`;
-    if (!teacher || !school || !subject || model.invalidTurns.has(turn.id) || subject.school !== school.id || (load.room && room?.school !== school.id) || (subject.type && room?.type !== subject.type)) {
+    if (!teacher || !school || !subject || model.invalidTurns.has(turn.id) || subject.school !== school.id || (load.room && room?.school !== school.id) || (subject.type && room?.type !== subject.type) || (subject.requiredRoom && load.room!==subject.requiredRoom)) {
       model.errors.push(`Carga ${group?.name ?? load.group} · ${subject?.name ?? 'materia'}: revisa docente, plantel y tipo de espacio.`);
       model.invalidLoads.push(description);
       continue;
     }
     const quota = teacher.contracts[school.id];
     const label = `${teacher.name} · ${subject.name} · ${group.name}`;
-    if (!quota || quota.teaching + quota.reserved > quota.contracted || !Number.isInteger(load.count) || load.count < 1 || ![1, 2].includes(load.block) || load.count % load.block) {
-      model.errors.push(`${label}: revisa las horas contratadas y que la carga sea compatible con el tamaño del bloque.`);
+    const blocks = loadBlocks(load);
+    if (!quota || quota.teaching + quota.reserved > quota.contracted || !blocks.length) {
+      model.errors.push(`${label}: revisa las horas contratadas y que la distribución sume los módulos semanales.`);
       model.invalidLoads.push(description);
       continue;
     }
@@ -106,31 +112,37 @@ function createModel(data) {
     const total = occupied.get(group.id) ?? { count: 0, max: turn.days.length * turn.rows.filter(row => !row.break).length, name: group.name };
     total.count += load.count;
     occupied.set(group.id, total);
-    const domain = [];
-    for (const day of turn.days) {
-      for (const [rowIndex, first] of turn.rows.entries()) {
-        const rows = turn.rows.slice(rowIndex, rowIndex + load.block);
-        if (rows.length !== load.block || rows.some((row, i) => row.break || (i && rows[i - 1].end !== row.start))) continue;
+    const domains = new Map();
+    for (const size of new Set(blocks)) {
+      const domain = [];
+      for (const day of turn.days) for (const [rowIndex, first] of turn.rows.entries()) {
+        const rows = turn.rows.slice(rowIndex, rowIndex + size);
+        if (rows.length !== size || rows.some((row, i) => row.break || (i && rows[i - 1].end !== row.start))) continue;
         const slots = rows.map(row => row.id);
         const availability = slots.map(slot => moduleAvailability(teacher,`${turn.id}|${day}|${slot}`));
         const end = rows.at(-1).end;
         if (availability.some(state=>state==='no'||state==='partial') || teacher.commitments.some(block => block.day === day && first.start < minutes(block.end) + teacher.travel && end + teacher.travel > minutes(block.start))) continue;
         domain.push({ day, slots, row: rowIndex, start: first.start, end, preferred: availability.filter(value => value === 'prefer').length });
       }
+      domains.set(size,domain);
     }
-    for (let ordinal = 0; ordinal < load.count / load.block; ordinal++) {
+    for (const [ordinal,size] of blocks.entries()) {
       const id = `${load.id}:${ordinal}`;
-      model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain, size: load.block };
+      model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain:domains.get(size), size };
     }
-    const capacity = turn.days.reduce((sum, day) => {
-      let end = -1;
-      return sum + domain.filter(slot => slot.day === day).sort((a, b) => a.end - b.end).filter(slot => {
-        if (slot.start < end) return false;
-        end = slot.end;
-        return true;
-      }).length * load.block;
-    }, 0);
-    if (load.count > capacity) model.errors.push(`${label}: necesita ${load.count} módulos y dispone de ${capacity} compatibles con su disponibilidad y sus bloques.`);
+    for (const [size,domain] of domains) {
+      const capacity = turn.days.reduce((sum, day) => {
+        let end = -1;
+        const compatible = domain.filter(slot=>slot.day===day).sort((a,b)=>a.end-b.end).filter(slot=>{
+          if (slot.start<end) return false;
+          end=slot.end;
+          return true;
+        }).length;
+        return sum+(load.distinctDays ? Math.min(1,compatible) : compatible);
+      },0);
+      const needed = blocks.filter(block=>block===size).length;
+      if (needed>capacity) model.errors.push(`${label}: necesita ${needed*size} módulos en bloques de ${size} y dispone de ${capacity*size} compatibles.`);
+    }
   }
   for (const entry of [...quotas.values(), ...occupied.values()]) {
     if (entry.count > entry.max) model.errors.push(`${entry.name}: tiene ${entry.count} módulos asignados y admite ${entry.max}.`);
@@ -151,6 +163,7 @@ function conflict(model, candidate, sessions) {
     if (other.teacher === candidate.teacher && candidate.start < other.end + gap && candidate.end + gap > other.start) return `Cruce o traslado insuficiente para ${model.teachers[candidate.teacher].name}.`;
     if (overlaps && other.group === candidate.group) return `El grupo ${model.groups[candidate.group].name} ya tiene clase.`;
     if (overlaps && candidate.room && other.room === candidate.room) return `${model.rooms[candidate.room].name} ya está ocupado.`;
+    if (candidate.group===other.group&&candidate.subject===other.subject&&(model.loads[candidate.load]?.distinctDays||model.loads[other.load]?.distinctDays)) return 'Los bloques de esta materia deben quedar en días distintos.';
   }
   const rows = model.turns[candidate.turn].rows;
   const slots = new Set([candidate, ...matching.filter(other => other.teacher === candidate.teacher && other.group === candidate.group)].flatMap(row => row.slots));
@@ -246,8 +259,9 @@ function solve(data, previous = [], options = {}) {
     let candidates;
     const seen = new Set();
     for (const task of remaining) {
-      if (seen.has(task.load)) continue;
-      seen.add(task.load);
+      const equivalent = `${task.load}|${task.size}`;
+      if (seen.has(equivalent)) continue;
+      seen.add(equivalent);
       const available = domains.get(task.id).filter(possible);
       if (!available.length) return false;
       if (!candidates || available.length < candidates.length) { chosen = task; candidates = available; }
@@ -445,9 +459,9 @@ function planPdfImport(data, entries, pages, target, makeId) {
     const key = `${teacher.id}|${group.id}|${subject.id}|${entry.day}|${row}`;
     if (existing || schedules.has(key)) { counts.duplicates++; continue; }
     let load = next.loads.find(load=>load.teacher===teacher.id&&load.group===group.id&&load.subject===subject.id);
-    if (load?.block===2) { report('La asignación exige bloques dobles. Revísala antes de importar esta sesión individual.'); continue; }
+    if (load?.distribution || load?.block===2) { report('La asignación ya tiene una distribución semanal. Revísala antes de incorporar una sesión adicional.'); continue; }
     if (!load) {
-      load = {id:makeId(),teacher:teacher.id,group:group.id,subject:subject.id,count:0,block:1,room:''};
+      load = {id:makeId(),teacher:teacher.id,group:group.id,subject:subject.id,count:0,block:1,room:subject.requiredRoom??''};
       next.loads.push(load);
     }
     const taken = new Set([...next.sessions.filter(session=>session.load===load.id).map(session=>session.id),...imported.filter(session=>session.load===load.id).map(session=>session.id)]);
@@ -757,14 +771,114 @@ function renderTeachers() {
   })) : empty('Agrega un docente o vincula a alguien registrado en otro plantel.'),btn('Agregar docente','edit-teachers',{class:'primary',disabled:!school}) + (db.teachers.some(row=>!row.contracts[school]) && school ? btn('Vincular docente','attach-teacher',{class:'small'}) : ''));
 }
 
-let loadView = 'group', loadItem = '';
+let loadView = 'group', loadItem = '', loadRuleReview;
 function renderLoads() {
   const groups = schoolGroups(), teachers = schoolTeachers();
   const list = loadView === 'group' ? groups : teachers;
   const loads = db.loads.filter(row => groups.some(group => group.id === row.group) && (!loadItem || row[loadView] === loadItem));
   const filter = `<div class="filters"><label>Organizar por<select id="load-view"><option value="group" ${loadView==='group'?'selected':''}>Grupo</option><option value="teacher" ${loadView==='teacher'?'selected':''}>Docente</option></select></label><label>Mostrar<select id="load-item"><option value="">Todos</option>${options(list,loadItem)}</select></label></div>`;
-  const rows = loads.map(row => [esc(get('teachers',row.teacher)?.name),esc(get('subjects',row.subject)?.name),esc(groupName(get('groups',row.group))),row.count,row.block,esc(get('rooms',row.room)?.name ?? '—'),btn('Editar','edit-loads',{id:row.id,class:'small'})]);
-  return labeled('Carga horaria','Asigna materias, docentes y módulos semanales. Las horas de contrato se capturan en módulos.') + panel('Matriz de asignaciones',filter + (loads.length ? table(['Docente','Materia','Grupo','Módulos','Bloque','Espacio','Acciones'],rows) : empty('Agrega grupos, materias y docentes para registrar asignaciones.')),btn('Agregar asignación','edit-loads',{class:'primary',disabled:!groups.length||!teachers.length||!schoolRows('subjects').length}));
+  const rows = loads.map(row => [esc(get('teachers',row.teacher)?.name),esc(get('subjects',row.subject)?.name),esc(groupName(get('groups',row.group))),row.count,row.distribution ? esc(loadBlocks(row).join(' + ')) : row.block,esc(get('rooms',row.room)?.name ?? '—'),btn('Editar','edit-loads',{id:row.id,class:'small'})]);
+  const summary = loadRuleReview?.school===school ? loadRuleReview.html : '';
+  return labeled('Carga horaria','Asigna materias, docentes y módulos semanales. Las horas de contrato se capturan en módulos.',btn('Configurar Tecnología y Español','subject-rules',{disabled:!school||!!worker})) + summary + panel('Matriz de asignaciones',filter + (loads.length ? table(['Docente','Materia','Grupo','Módulos','Distribución','Espacio','Acciones'],rows) : empty('Agrega grupos, materias y docentes para registrar asignaciones.')),btn('Agregar asignación','edit-loads',{class:'primary',disabled:!groups.length||!teachers.length||!schoolRows('subjects').length}));
+}
+
+function reconcileBlocks(data, ids) {
+  const model=createModel(data);
+  const pending=[];
+  const replacements=new Map();
+  for (const id of ids) {
+    const load=model.loads[id];
+    const old=data.sessions.filter(row=>row.load===id);
+    if (!old.length) continue;
+    const slots=new Set(old.flatMap(row=>row.slots.map(slot=>`${row.day}|${slot}`)));
+    const tasks=Object.values(model.tasks).filter(task=>task.load===id);
+    const patterns=tasks.map(task=>task.domain.filter(slot=>slot.slots.every(key=>slots.has(`${slot.day}|${key}`))));
+    const chosen=[];
+    let attempts=0;
+    function fit(index, remaining, days) {
+      if (index===tasks.length) return !remaining.size;
+      if (++attempts>5000) return false;
+      for (const slot of patterns[index]) {
+        const covered=slot.slots.map(key=>`${slot.day}|${key}`);
+        if ((load.distinctDays&&days.has(slot.day))||covered.some(key=>!remaining.has(key))) continue;
+        chosen[index]=slot;
+        if (fit(index+1,new Set([...remaining].filter(key=>!covered.includes(key))),new Set([...days,slot.day]))) return true;
+      }
+      return false;
+    }
+    if (slots.size!==load.count||!tasks.length||!fit(0,slots,new Set())) {
+      pending.push(`${model.subjects[load.subject]?.name} · ${model.groups[load.group]?.name}`);
+      continue;
+    }
+    replacements.set(id,tasks.map((task,index)=>{
+      const choice=chosen[index];
+      const locked=old.some(row=>row.locked&&row.day===choice.day&&row.slots.some(slot=>choice.slots.includes(slot)));
+      return {...placement(task,choice.day,choice.row),locked};
+    }));
+  }
+  data.sessions=[...data.sessions.filter(row=>!replacements.has(row.load)),...[...replacements.values()].flat()];
+  return pending;
+}
+
+const weeklyPresets = {tech:[2,1],spanish:[2,2,1]};
+function subjectFamily(name) {
+  const key=pdfKey(name);
+  if (/^(?:tec|tecnol|tecnologia)(?: [123]| i{1,3})?$/.test(key)) return 'tech';
+  if (/^(?:esp|espanol|lengua materna espanol)(?: [123]| i{1,3})?$/.test(key)) return 'spanish';
+  return '';
+}
+
+function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid) {
+  const next=copy(data), pending=[], changedIds=[];
+  let room=next.rooms.find(entry=>entry.id===roomId&&entry.school===schoolId);
+  if (!room && !roomId) {
+    if (!roomName.trim()) throw new Error('Escribe el nombre del aula compartida.');
+    room=next.rooms.find(entry=>entry.school===schoolId&&pdfKey(entry.name)===pdfKey(roomName));
+    if (!room) { room={id:makeId(),school:schoolId,name:roomName.trim(),type:'Aula'};next.rooms.push(room); }
+  }
+  if (!room) throw new Error('Selecciona un espacio del plantel.');
+  for (const [family,name] of [['tech','Tecnología'],['spanish','Español']]) {
+    if (!next.subjects.some(subject=>subject.school===schoolId&&subjectFamily(subject.name)===family)) next.subjects.push({id:makeId(),school:schoolId,name,type:''});
+  }
+  for (const subject of next.subjects.filter(row=>row.school===schoolId&&subjectFamily(row.name))) {
+    const family=subjectFamily(subject.name);
+    const pattern=weeklyPresets[family];
+    const count=pattern.reduce((sum,size)=>sum+size,0);
+    subject.defaultDistribution=pattern;
+    subject.defaultDistinctDays=true;
+    if (family==='tech') { subject.requiredRoom=room.id; subject.type=room.type; }
+    for (const load of next.loads.filter(row=>row.subject===subject.id)) {
+      const group=next.groups.find(row=>row.id===load.group);
+      if (family==='tech') {
+        load.room=room.id;
+        next.sessions.filter(row=>row.load===load.id).forEach(row=>{row.room=room.id;});
+      }
+      if (load.count!==count) { pending.push(`${subject.name} · ${group?.name}: tiene ${load.count} módulos y la regla ${pattern.join(' + ')} requiere ${count}.`); continue; }
+      load.distribution=pattern;
+      load.distinctDays=true;
+      changedIds.push(load.id);
+    }
+  }
+  pending.push(...reconcileBlocks(next,changedIds).map(label=>`${label}: los módulos cargados necesitan reorganizarse para cumplir la distribución.`));
+  const reserved=next.sessions.filter(row=>row.school===schoolId&&row.room===room.id);
+  const clashes=[];
+  for (const [i,row] of reserved.entries()) for (const other of reserved.slice(i+1)) {
+    if (row.day!==other.day||row.cycle!==other.cycle||row.start>=other.end||other.start>=row.end) continue;
+    const name = entry=>`${next.groups.find(group=>group.id===entry.group)?.name} · ${next.teachers.find(teacher=>teacher.id===entry.teacher)?.name}`;
+    clashes.push(`${DAYS[row.day]} ${clock(Math.max(row.start,other.start))}–${clock(Math.min(row.end,other.end))}: ${name(row)} / ${name(other)}.`);
+  }
+  return {next,room,pending,clashes,updated:changedIds.length};
+}
+
+function openSubjectRules() {
+  const existing=schoolRows('subjects').find(row=>subjectFamily(row.name)==='tech'&&row.requiredRoom)?.requiredRoom;
+  modal('Configurar Tecnología y Español',`<p class="hint">Tecnología se reparte en <strong>2 + 1</strong> y Español en <strong>2 + 2 + 1</strong>, con los bloques en días distintos. El aula de Tecnología se comparte entre todos sus docentes.</p>${fields(select('Aula compartida','rule-room',schoolRows('rooms'),existing,'Crear un aula')+input('Nombre si creas un aula','rule-room-name','Aula de Tecnología','text','maxlength="80"'))}<p class="hint">Se conservan las horas del borrador. Las asignaciones con otra carga semanal se mostrarán para revisión.</p>`,form=>{
+    const plan=configureSubjectRules(db,school,form.get('rule-room'),form.get('rule-room-name'));
+    db=plan.next;
+    const details = (title,items)=>items.length?`<h3 class="hint">${esc(title)}</h3><ul>${items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul>`:'';
+    loadRuleReview={school,html:`<div class="notice"><p>${plan.updated} asignaciones configuradas. El aula compartida es <strong>${esc(plan.room.name)}</strong>.</p>${details('Distribuciones que requieren revisión',plan.pending)}${details('Cruces en el aula compartida',plan.clashes)}${plan.pending.length||plan.clashes.length?'<p class="hint">Revisa los cruces y genera un borrador compatible cuando estés lista.</p>':''}</div>`};
+    changed(`Configuró los bloques de Tecnología y Español · aula compartida ${plan.room.name}`);
+  },'Aplicar reglas');
 }
 
 function renderLog() {
@@ -903,7 +1017,7 @@ function edit(kind,id) {
     rooms: () => fields(input('Nombre del espacio','name',row?.name)+select('Tipo de espacio','type',types,row?.type)),
     groups: () => fields(input('Grado y grupo','name',row?.name ?? '', 'text','required placeholder="1.º A"')+select('Turno','turn',schoolTurns(),row?.turn)+input('Color del grupo','color',color(row?.color),'color')),
     teachers: () => fields(input('Nombre completo','name',row?.name)+number('Módulos contratados','contracted',quota?.contracted ?? 0)+number('Módulos frente a grupo','teaching',quota?.teaching ?? 0)+number('Módulos reservados','reserved',quota?.reserved ?? 0)+number('Traslado entre planteles (minutos)','travel',row?.travel ?? 0,0,240)),
-    loads: () => fields(select('Docente','teacher',schoolTeachers(),row?.teacher)+select('Materia','subject',schoolRows('subjects'),row?.subject)+select('Grupo','group',schoolGroups().map(group=>({...group,name:groupName(group)})),row?.group)+number('Módulos semanales','count',row?.count ?? 1,1,100)+select('Duración del bloque','block',[{id:1,name:'1 módulo'},{id:2,name:'2 módulos contiguos'}],row?.block)+select('Espacio reservado','room',schoolRows('rooms'),row?.room,'Sin espacio reservado'))
+    loads: () => fields(select('Docente','teacher',schoolTeachers(),row?.teacher)+select('Materia','subject',schoolRows('subjects'),row?.subject)+select('Grupo','group',schoolGroups().map(group=>({...group,name:groupName(group)})),row?.group)+number('Módulos semanales','count',row?.count ?? 1,1,100)+select('Duración uniforme','block',[{id:1,name:'1 módulo'},{id:2,name:'2 módulos contiguos'}],row?.block)+select('Espacio reservado','room',schoolRows('rooms'),row?.room,'Sin espacio reservado')+input('Distribución semanal','distribution',row?.distribution?.join(' + ')??'','text','placeholder="Ej. 2 + 1"')+`<label><input name="distinct-days" type="checkbox" ${row?.distinctDays?'checked':''}> Bloques en días distintos</label>`) + '<p class="hint small-text">Escribe la distribución si necesitas combinar bloques de uno y dos módulos. Si queda vacía, se usa la duración uniforme o la regla predeterminada de la materia.</p>'
   };
   modal(`${row ? 'Editar' : 'Agregar'} ${labels[kind]}`, content[kind]() + removeButton(kind,row), form => {
     const values = Object.fromEntries(form);
@@ -927,16 +1041,20 @@ function edit(kind,id) {
       Object.assign(record,{travel:Number(values.travel),contracts:{...record.contracts,[school]:{contracted,teaching,reserved}},availability:record.availability??{},commitments:record.commitments??[]});
     }
     if (kind === 'loads') {
-      const count = Number(values.count), block = Number(values.block), subject = get('subjects',values.subject), room = get('rooms',values.room);
-      if (count % block) throw new Error('Los módulos semanales deben ser divisibles entre la duración del bloque.');
+      const count = Number(values.count), block = Number(values.block), subject = get('subjects',values.subject), room = get('rooms',subject?.requiredRoom||values.room);
+      const text=values.distribution.trim();
+      if (text&&!/^[12](?:\s*\+\s*[12])*$/.test(text)) throw new Error('Escribe bloques de 1 o 2 separados por +, por ejemplo 2 + 1.');
+      const distribution=text?text.split('+').map(Number):subject?.defaultDistribution;
+      if (distribution ? distribution.reduce((sum,size)=>sum+size,0)!==count : count%block) throw new Error('La distribución o duración de los bloques debe coincidir con los módulos semanales.');
       if (subject?.type && room?.type !== subject.type) throw new Error(`Selecciona un espacio de tipo ${subject.type}.`);
       if (db.loads.some(load=>load.id!==record.id&&load.teacher===values.teacher&&load.group===values.group&&load.subject===values.subject)) throw new Error('La asignación ya existe. Edita su carga semanal.');
-      Object.assign(record,{teacher:values.teacher,subject:values.subject,group:values.group,room:values.room,count,block});
+      Object.assign(record,{teacher:values.teacher,subject:values.subject,group:values.group,room:room?.id??'',count,block,distribution,distinctDays:text?form.has('distinct-days'):form.has('distinct-days')||Boolean(subject?.defaultDistinctDays)});
     }
     const duplicate = ['turns','rooms','subjects','groups'].includes(kind) && db[kind].some(entry=>entry.id!==record.id&&entry.school===record.school&&entry.turn===record.turn&&entry.name.toLowerCase()===record.name.toLowerCase());
     if (duplicate) throw new Error('Ya existe un registro con ese nombre en este plantel o turno.');
     if (row) db[kind][db[kind].indexOf(row)] = record;
     else db[kind].push(record);
+    if (kind === 'loads' && row) reconcileBlocks(db,[record.id]);
     if (kind === 'schools' && !row) { school = record.id; page = 'config'; }
     changed(`${row ? 'Editó' : 'Registró'} ${labels[kind]} · ${record.name ?? get('subjects',record.subject)?.name}`);
   });
@@ -944,7 +1062,7 @@ function edit(kind,id) {
 
 function remove(kind,id) {
   const row = get(kind,id);
-  const used = ({schools:()=>db.turns.some(t=>t.school===id)||db.subjects.some(s=>s.school===id)||db.rooms.some(r=>r.school===id)||db.teachers.some(t=>t.contracts[id])||db.versions.some(v=>v.school===id),turns:()=>db.groups.some(g=>g.turn===id),teachers:()=>db.loads.some(l=>l.teacher===id),groups:()=>db.loads.some(l=>l.group===id),subjects:()=>db.loads.some(l=>l.subject===id),rooms:()=>db.loads.some(l=>l.room===id),loads:()=>db.sessions.some(s=>s.load===id&&s.locked)})[kind]();
+  const used = ({schools:()=>db.turns.some(t=>t.school===id)||db.subjects.some(s=>s.school===id)||db.rooms.some(r=>r.school===id)||db.teachers.some(t=>t.contracts[id])||db.versions.some(v=>v.school===id),turns:()=>db.groups.some(g=>g.turn===id),teachers:()=>db.loads.some(l=>l.teacher===id),groups:()=>db.loads.some(l=>l.group===id),subjects:()=>db.loads.some(l=>l.subject===id),rooms:()=>db.loads.some(l=>l.room===id)||db.subjects.some(s=>s.requiredRoom===id),loads:()=>db.sessions.some(s=>s.load===id&&s.locked)})[kind]();
   if (used) { $('#form-error').textContent = 'El registro está en uso. Quita sus asignaciones o desbloquea las sesiones vinculadas antes de borrarlo.'; return; }
   modal('Eliminar registro', `<p>Se eliminará ${esc(row.name ?? get('subjects',row.subject)?.name)} de la configuración actual.</p>`,()=>{
     db[kind] = db[kind].filter(entry=>entry.id!==id);
@@ -1148,13 +1266,15 @@ function editSession(id) {
   if (!row) return;
   if (move?.swap && move.id!==id) { relocate(move.id,row.day,row.row,id); return; }
   const task = model().tasks[id];
-  modal('Editar sesión',`<p class="hint">${esc(task?.label ?? get('subjects',row.subject)?.name)} · ${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}</p><div class="actions hint">${btn(row.locked?'Desbloquear':'Bloquear','lock',{id})}${btn('Mover a…','move',{id,disabled:row.locked})}${btn('Intercambiar…','swap',{id,disabled:row.locked})}</div>`);
+  const regroup = !task || task.size!==row.slots.length;
+  modal('Editar sesión',`<p class="hint">${esc(task?.label ?? get('subjects',row.subject)?.name)} · ${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}</p>${regroup?'<p class="hint">Esta sesión requiere reagruparse según la distribución semanal. Puedes conservarla como referencia y generar un borrador compatible.</p>':''}<div class="actions hint">${btn(row.locked?'Desbloquear':'Bloquear','lock',{id,disabled:regroup&&!row.locked})}${btn('Mover a…','move',{id,disabled:row.locked||regroup})}${btn('Intercambiar…','swap',{id,disabled:row.locked||regroup})}</div>`);
 }
 
 function relocate(id,day,row,swapId) {
   const source = db.sessions.find(entry=>entry.id===id);
   const other = db.sessions.find(entry=>entry.id===swapId);
   const m = model();
+  if (!source || m.tasks[id]?.size!==source.slots.length || (other && m.tasks[swapId]?.size!==other.slots.length)) { notify('Reagrupa la sesión según la distribución semanal antes de moverla.'); return; }
   const a = placement(m.tasks[id],day,row);
   const b = other && placement(m.tasks[swapId],source.day,source.row);
   if (!source || source.locked || !a || (other && (!b || other.locked || other.turn!==source.turn))) { notify('El destino no admite este bloque o una de las sesiones está bloqueada.'); return; }
@@ -1249,6 +1369,7 @@ document.addEventListener('click',event=>{
     undo:()=>{future.push(copy(db.sessions));result=undefined;setSessions(history.pop(),'Deshizo un cambio del horario',false);},
     redo:()=>{history.push(copy(db.sessions));result=undefined;setSessions(future.pop(),'Rehizo un cambio del horario',false);},
     'attach-teacher':attachTeacher,
+    'subject-rules':openSubjectRules,
     'remove-demo-teachers':removeDemoTeachers,
     'pdf-import':openPdfImport,
     'pdf-validate':verifyPdfPreview,
