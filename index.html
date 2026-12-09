@@ -110,7 +110,7 @@ function savedBlockPlans(sessions) {
 
 function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
   const index = key => Object.fromEntries(data[key].map(row => [row.id, row]));
-  const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, doubleTargets:new Map(), errors: [], invalidLoads: [], invalidTurns: new Set() };
+  const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, loadSlots:new Map(), doubleTargets:new Map(), errors: [], invalidLoads: [], invalidTurns: new Set() };
   model.tripleExceptions = data.tripleExceptions ?? [];
   const minutes = value => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
   for (const turn of data.turns) {
@@ -160,7 +160,7 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
     total.count += load.count;
     occupied.set(group.id, total);
     const domains = new Map();
-    for (const size of new Set(blocks)) {
+    for (const size of [1,2]) {
       const domain = [];
       for (const day of turn.days) for (const [rowIndex, first] of turn.rows.entries()) {
         const rows = turn.rows.slice(rowIndex, rowIndex + size);
@@ -173,6 +173,7 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
       }
       domains.set(size,domain);
     }
+    model.loadSlots.set(load.id,domains);
     let requiredRemaining=target.required;
     for (const [ordinal,size] of blocks.entries()) {
       const id = `${load.id}:${ordinal}`;
@@ -216,7 +217,9 @@ function conflict(model, candidate, sessions) {
   for (const other of matching) {
     const gap = other.school === candidate.school ? 0 : model.teachers[candidate.teacher].travel;
     const overlaps = candidate.start < other.end && candidate.end > other.start;
-    if (other.teacher === candidate.teacher && candidate.start < other.end + gap && candidate.end + gap > other.start) return `Cruce o traslado insuficiente para ${model.teachers[candidate.teacher].name}.`;
+    if (other.teacher === candidate.teacher && candidate.start < other.end + gap && candidate.end + gap > other.start) {
+      return overlaps ? 'El docente ya tiene clase.' : 'El traslado entre planteles requiere más tiempo.';
+    }
     if (overlaps && other.group === candidate.group) return `El grupo ${model.groups[candidate.group].name} ya tiene clase.`;
     if (overlaps && candidate.room && other.room === candidate.room) return `${model.rooms[candidate.room].name} ya está ocupado.`;
     if (candidate.group===other.group&&candidate.subject===other.subject&&(model.loads[candidate.load]?.distinctDays||model.loads[other.load]?.distinctDays)) return 'Los bloques de esta materia deben quedar en días distintos.';
@@ -263,6 +266,39 @@ function requiredDoubleIssues(model,sessions) {
   });
 }
 
+function loadPatterns(model,load,target,fixedRows) {
+  const own=fixedRows.filter(row=>row.load===load.id);
+  const fixedPairs=own.filter(row=>row.slots.length===2).length;
+  const fixedSingles=own.length-fixedPairs;
+  const configured=loadBlocks(load).filter(size=>size===2).length;
+  const maxPairs=Math.min(Math.floor((load.count-fixedSingles)/2),Math.max(configured,target.required,fixedPairs));
+  const minPairs=target.required ? Math.max(fixedPairs,Math.min(maxPairs,target.required)) : fixedPairs;
+  const task=model.tasks[`${load.id}:0`];
+  const relevant=fixedRows.filter(row=>row.cycle===task.cycle&&(row.teacher===task.teacher||row.group===task.group||task.room&&row.room===task.room));
+  const usable=size=>model.loadSlots.get(load.id).get(size).filter(slot=>
+    !conflict(model,scheduledSlot({...task,id:''},slot),relevant));
+  const singles=usable(1), pairs=usable(2);
+  const singleDays=new Set(singles.map(slot=>slot.day));
+  const pairDays=new Set(pairs.map(slot=>slot.day));
+  const pairCapacity=load.distinctDays ? pairDays.size : model.turns[task.turn].days.reduce((total,day)=>{
+    let end=-1;
+    return total+pairs.filter(slot=>slot.day===day).filter(slot=>{
+      if (slot.start<end) return false;
+      end=slot.end;
+      return true;
+    }).length;
+  },0);
+  const singleCapacity=load.distinctDays ? singleDays.size : singles.length;
+  return Array.from({length:maxPairs-minPairs+1},(_,index)=>{
+    const pairCount=minPairs+index;
+    const fitted=Math.min(pairCapacity,pairCount-fixedPairs);
+    const remainingSingles=load.count-2*pairCount-fixedSingles;
+    const capacity=2*(fixedPairs+fitted)+fixedSingles+
+      Math.min(remainingSingles,Math.max(0,singleCapacity-(load.distinctDays ? fitted : 2*fitted)));
+    return {pairs:pairCount,capacity};
+  });
+}
+
 function solve(data, previous = [], options = {}) {
   const original=createModel({...data,sessions:previous});
   const fixed=review(original,previous.filter(row=>row.locked));
@@ -270,23 +306,21 @@ function solve(data, previous = [], options = {}) {
     status:'inviable',sessions:[],errors:fixed.errors,pending:[],
     details:[],pendingModules:0
   };
-  const locked=new Map();
-  for (const row of fixed.valid) {
-    const counts=locked.get(row.load)??{single:0,double:0};
-    counts[row.slots.length===2?'double':'single']++;
-    locked.set(row.load,counts);
+  const choices=new Map(), plans=new Map();
+  function setPattern(load,pattern) {
+    const pairs=pattern.pairs;
+    plans.set(load.id,{configured:loadBlocks(load).join(),blocks:[...Array(pairs).fill(2),...Array(load.count-2*pairs).fill(1)]});
   }
-  const preferred=new Map(), plans=new Map();
   for (const load of data.loads) {
     const target=original.doubleTargets.get(load.id);
     if (!target) continue;
-    const configured=loadBlocks(load).join();
-    const fixed=locked.get(load.id)??{single:0,double:0};
-    const pairs=Math.max(fixed.double,Math.min(target.required||target.preferred,Math.floor((load.count-fixed.single)/2)));
-    plans.set(load.id,{configured,blocks:[...Array(pairs).fill(2),...Array(load.count-2*pairs).fill(1)]});
-    if (target.preferred && pairs>fixed.double) preferred.set(load.id,pairs);
+    const patterns=loadPatterns(original,load,target,fixed.valid);
+    const maxCapacity=Math.max(...patterns.map(pattern=>pattern.capacity));
+    const feasible=patterns.filter(pattern=>pattern.capacity===maxCapacity);
+    choices.set(load.id,feasible);
+    setPattern(load,target.preferred ? feasible.at(-1) : feasible[0]);
   }
-  const variants=preferred.size ? 3 : 1;
+  const variants=[...choices.values()].some(patterns=>patterns.length>1) ? 4 : 1;
   const budget=Math.max(1,Math.floor((options.ms??2000)/variants));
   let best, bestScore;
   for (let attempt=0;attempt<variants;attempt++) {
@@ -306,13 +340,13 @@ function solve(data, previous = [], options = {}) {
     }
     if (candidate.status==='complete' || attempt===variants-1) break;
     const pending=new Set(candidate.pendingLoads);
-    for (const [id,pairs] of preferred) {
-      if (attempt===0 && !pending.has(id)) continue;
-      const plan=plans.get(id);
-      const minimum=locked.get(id)?.double??0;
-      const keep=attempt===0 ? Math.max(minimum,Math.min(pairs,candidate.sessions.filter(row=>row.load===id&&row.slots.length===2).length)) : minimum;
-      const count=original.loads[id].count;
-      plans.set(id,{...plan,blocks:[...Array(keep).fill(2),...Array(count-2*keep).fill(1)]});
+    for (const [id,patterns] of choices) {
+      if (patterns.length<2 || attempt===0&&!pending.has(id)) continue;
+      const preferred=original.doubleTargets.get(id).preferred>0;
+      const current=plans.get(id).blocks.filter(size=>size===2).length;
+      const alternative=preferred ? patterns.findLast(pattern=>pattern.pairs<current) : patterns.find(pattern=>pattern.pairs>current);
+      const next=attempt===0 ? alternative??patterns[0] : attempt===1 ? patterns[0] : patterns.at(-1);
+      setPattern(original.loads[id],next);
     }
   }
   return best;
@@ -335,14 +369,17 @@ function matchFixedSessions(model,fixed) {
 }
 
 function scheduleScore(model,sessions) {
-  let required=0,modules=0,preferred=0;
+  let required=0,modules=0,preferred=0,neutral=0;
   for (const row of sessions) {
     const task=model.tasks[row.id];
     required+=Number(task.requiredDouble);
     modules+=task.size;
-    if (task.size===2 && model.doubleTargets.get(task.load).preferred) preferred++;
+    if (task.size===2 && !task.requiredDouble) {
+      if (model.doubleTargets.get(task.load).preferred) preferred++;
+      else neutral++;
+    }
   }
-  return [required,modules,preferred];
+  return [required,modules,preferred,-neutral];
 }
 
 function solveBlocks(model, previous, fixedSessions, options) {
@@ -555,9 +592,15 @@ function describePending(model,tasks,sessions) {
       entry.reasons.add(task.size===2?'La disponibilidad no ofrece dos módulos consecutivos sin receso.':'La disponibilidad y los compromisos del docente dejan el turno sin módulos compatibles.');
       continue;
     }
-    const reasons=new Set(task.domain.map(slot=>conflict(model,scheduledSlot(task,slot),sessions)));
-    if (reasons.has('')) entry.reasons.add('Hay un horario compatible en la propuesta. Revisa la distribución y los dobles obligatorios.');
-    else for (const reason of reasons) entry.reasons.add(reason);
+    const reasons=new Map();
+    for (const slot of task.domain) {
+      const reason=conflict(model,scheduledSlot(task,slot),sessions);
+      reasons.set(reason,(reasons.get(reason)??0)+1);
+    }
+    if (reasons.has('')) entry.reasons.add('Hay opciones libres. Revisa si están reservadas por la distribución o los dobles obligatorios.');
+    else for (const [reason,count] of [...reasons].sort((a,b)=>b[1]-a[1]).slice(0,3)) {
+      entry.reasons.add(`${count} ${count===1?'opción':'opciones'} · ${reason}`);
+    }
   }
   return [...groups.values()].map(entry=>({...entry,reasons:[...entry.reasons]}));
 }
@@ -1494,7 +1537,7 @@ function edit(kind,id) {
     rooms: () => fields(input('Nombre del espacio','name',row?.name)+select('Tipo de espacio','type',types,row?.type)),
     groups: () => fields(input('Grado y grupo','name',row?.name ?? '', 'text','required placeholder="1.º A"')+select('Turno','turn',schoolTurns(),row?.turn)+input('Color del grupo','color',color(row?.color),'color')),
     teachers: () => fields(input('Nombre completo','name',row?.name)+number('Módulos contratados','contracted',quota?.contracted ?? 0)+number('Módulos frente a grupo','teaching',quota?.teaching ?? 0)+number('Módulos reservados','reserved',quota?.reserved ?? 0)+number('Traslado entre planteles (minutos)','travel',row?.travel ?? 0,0,240)+select('Prioridad de módulos dobles','double-priority',DOUBLE_PRIORITIES,quota?.doublePriority??'auto'))+
-      '<p class="hint small-text">Hasta 30 módulos contratados, la opción automática intenta respetar los dobles de Carga horaria y permite sencillos si hace falta. Con más de 30 programa sin preferencia. Para exigir dos módulos seguidos, elige Dobles obligatorios.</p>',
+      '<p class="hint small-text">Hasta 30 módulos contratados, la opción automática favorece los dobles de Carga horaria. Con más de 30 o con Sin preferencia, puede usar los dobles configurados si ayudan a completar la carga en los días disponibles. Para exigir dos módulos seguidos, elige Dobles obligatorios.</p>',
     loads: () => fields(select('Docente','teacher',schoolTeachers(),row?.teacher)+select('Materia','subject',schoolRows('subjects'),row?.subject)+select('Grupo','group',schoolGroups().map(group=>({...group,name:groupName(group)})),row?.group)+number('Módulos semanales','count',row?.count ?? 1,1,100)+select('Duración uniforme','block',[{id:1,name:'1 módulo'},{id:2,name:'2 módulos contiguos'}],row?.block)+select('Espacio reservado','room',schoolRows('rooms'),row?.room,'Sin espacio reservado')+input('Distribución semanal','distribution',row?.distribution?.join(' + ')??'','text','placeholder="Ej. 2 + 1"')+`<label><input name="distinct-days" type="checkbox" ${row?.distinctDays?'checked':''}> Bloques en días distintos</label>`) + '<p class="hint small-text">Escribe la distribución si necesitas combinar bloques de uno y dos módulos. Si queda vacía, se usa la duración uniforme o la regla predeterminada de la materia.</p>'
   };
   modal(`${row ? 'Editar' : 'Agregar'} ${labels[kind]}`, content[kind]() + removeButton(kind,row), form => {
