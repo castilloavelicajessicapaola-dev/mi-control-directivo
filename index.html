@@ -10,6 +10,7 @@
 [hidden]{display:none!important}
 .room-teachers{margin:16px 0 0;padding:10px 12px;border:1px solid #cad8e4;border-radius:9px}.room-teachers legend{font-weight:700;padding:0 5px}.room-teacher-list{display:grid;gap:5px;max-height:180px;overflow:auto;padding:6px 3px}.room-teacher-list .inline{align-items:center;flex-wrap:nowrap}
 .room-editor{border-top:1px solid #e8eef5;padding-top:10px;align-items:end}.room-editor p{flex-basis:100%;margin:0}.session-room-editor{margin-top:12px;padding:10px 12px;border:1px solid #d5e1ea;border-radius:9px}
+.room-editor input{min-height:38px;font-size:.93rem}.lesson .room-priority-mark{font-weight:700;color:#704817;margin-top:2px}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 dialog:has(.availability-matrix){width:min(900px,calc(100% - 22px))}
 .availability-scroll{margin-top:14px;max-height:min(45vh,480px);overflow:auto;border:1px solid #cad8e4;border-radius:11px}
@@ -74,6 +75,11 @@ function isTechnology(name) {
 function technologyRoomPolicy(school, subject, teacherId) {
   if (!school?.technologyRoom || !isTechnology(subject?.name)) return null;
   return {room:school.technologyRoom, uses:!Array.isArray(school.technologyRoomTeachers)||school.technologyRoomTeachers.includes(teacherId)};
+}
+
+function technologyPriority(school,teacherId) {
+  const entry=school?.technologyRoomPriorities?.[teacherId];
+  return [1,2].includes(entry?.level)?entry.level:0;
 }
 
 function loadBlocks(load) {
@@ -142,7 +148,8 @@ function createModel(data) {
     }
     for (const [ordinal,size] of blocks.entries()) {
       const id = `${load.id}:${ordinal}`;
-      model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain:domains.get(size), size };
+      const roomPriority=tech?.uses&&load.room===tech.room ? technologyPriority(school,load.teacher) : 0;
+      model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain:domains.get(size), size,roomPriority };
     }
     for (const [size,domain] of domains) {
       const capacity = turn.days.reduce((sum, day) => {
@@ -222,6 +229,15 @@ function solve(data, previous = [], options = {}) {
   const placed = [...fixed.valid];
   best = [...placed];
   const ordered = tasks.filter(task => !placed.some(row => row.id === task.id));
+  const prioritize = tasks.some(task=>task.roomPriority>0);
+  const score = [0,0,0];
+  const scoreRow = (row,sign)=>{score[model.tasks[row.id].roomPriority]+=row.slots.length*sign;};
+  if (prioritize) placed.forEach(row=>scoreRow(row,1));
+  let bestScore=[...score];
+  function remember() {
+    const better = !prioritize ? placed.length>best.length : score[2]>bestScore[2] || (score[2]===bestScore[2] && (score[1]>bestScore[1] || (score[1]===bestScore[1]&&placed.length>best.length)));
+    if (better) { best=[...placed]; bestScore=[...score]; }
+  }
   const deadline = Date.now() + (options.ms ?? 2000);
   let timedOut = false;
   let iterations = 0;
@@ -233,8 +249,8 @@ function solve(data, previous = [], options = {}) {
       byResource.get(key).add(row);
     }
   };
-  const push = row => { placed.push(row); track(row); };
-  const pop = () => { const row = placed.pop(); for (const key of resourceKeys(row)) byResource.get(key).delete(row); };
+  const push = row => { placed.push(row); track(row); if (prioritize) scoreRow(row,1); };
+  const pop = () => { const row = placed.pop(); for (const key of resourceKeys(row)) byResource.get(key).delete(row); if (prioritize) scoreRow(row,-1); };
   const possible = candidate => !conflict(model, candidate, [...new Set(resourceKeys(candidate).flatMap(key => [...(byResource.get(key) ?? [])]))]);
   fixed.valid.forEach(track);
   const domains = new Map(ordered.map(task => [task.id,task.domain.map(slot => ({...slot,id:task.id,load:task.load,school:task.school,cycle:task.cycle,turn:task.turn,teacher:task.teacher,group:task.group,subject:task.subject,room:task.room}))]));
@@ -254,19 +270,19 @@ function solve(data, previous = [], options = {}) {
   };
   const sortCandidates = (a,b,variant=0) => weight(b) - weight(a) || (a.day + variant) % weekSize - (b.day + variant) % weekSize || (variant % 2 ? b.row - a.row : a.row - b.row);
   function fastPass(variant) {
-    const ranked = [...ordered].sort((a,b)=>a.domain.length-b.domain.length || countsByGroup.get(b.group)-countsByGroup.get(a.group) || b.size-a.size || (variant%2 ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)));
+    const ranked = [...ordered].sort((a,b)=>(variant%2===0 ? b.roomPriority-a.roomPriority : 0) || a.domain.length-b.domain.length || b.roomPriority-a.roomPriority || countsByGroup.get(b.group)-countsByGroup.get(a.group) || b.size-a.size || (variant%2 ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)));
     for (const task of ranked) {
       if (Date.now() >= deadline) break;
       const candidates = domains.get(task.id).filter(possible).sort((a,b)=>sortCandidates(a,b,variant));
       if (candidates.length) push(candidates[0]);
     }
-    if (placed.length > best.length) best = [...placed];
+    remember();
     const complete = placed.length === tasks.length;
     while (placed.length > fixed.valid.length) pop();
     return complete;
   }
   function search(remaining) {
-    if (placed.length > best.length) best = [...placed];
+    remember();
     if (!remaining.length) return true;
     if (Date.now() >= deadline || ++iterations > 200000) { timedOut = true; return false; }
     let chosen;
@@ -278,7 +294,7 @@ function solve(data, previous = [], options = {}) {
       seen.add(equivalent);
       const available = domains.get(task.id).filter(possible);
       if (!available.length) return false;
-      if (!candidates || available.length < candidates.length) { chosen = task; candidates = available; }
+      if (!candidates || available.length < candidates.length || (available.length===candidates.length&&task.roomPriority>chosen.roomPriority)) { chosen = task; candidates = available; }
     }
     const rest = remaining.filter(task => task !== chosen);
     candidates.sort((a,b)=>sortCandidates(a,b,options.variant));
@@ -296,12 +312,17 @@ function solve(data, previous = [], options = {}) {
     if (!full) full = search(ordered);
   }
   if (!full) {
-    placed.splice(0, placed.length, ...best);
-    for (const task of ordered.filter(task => !placed.some(row => row.id === task.id))) {
-      const candidate = task.domain.map(slot => placement(task, slot.day, slot.row)).find(slot => !conflict(model, slot, placed));
-      if (candidate) placed.push(candidate);
+    const starts = prioritize ? [[...best],fixed.valid] : [[...best]];
+    const ranked = prioritize ? [...ordered].sort((a,b)=>b.roomPriority-a.roomPriority||a.domain.length-b.domain.length) : ordered;
+    for (const start of starts) {
+      while (placed.length) pop();
+      start.forEach(push);
+      for (const task of ranked.filter(task => !placed.some(row => row.id === task.id))) {
+        const candidate = domains.get(task.id).find(possible);
+        if (candidate) push(candidate);
+      }
+      remember();
     }
-    best = [...placed];
   }
   const pending = [...model.invalidLoads, ...tasks.filter(task => !best.some(row => row.id === task.id)).map(task => `${task.label} (${task.size} ${task.size === 1 ? 'módulo' : 'módulos'})`)];
   return { status: full ? 'complete' : timedOut ? 'timeout' : 'inviable', sessions: best, pending, errors: model.errors.length ? model.errors : full || timedOut ? [] : ['La combinación de disponibilidad, carga, espacios y sesiones bloqueadas impide completar el horario. Revisa primero las sesiones pendientes.'] };
@@ -704,6 +725,8 @@ function technologySpace(data, schoolId) {
 
 const usesTechnologySpace = (campus,id) => !Array.isArray(campus?.technologyRoomTeachers)||campus.technologyRoomTeachers.includes(id);
 const roomUseChoices = [{id:'yes',name:'Usará el taller'},{id:'no',name:'Usará otro salón'}];
+const roomPriorityChoices = [{id:0,name:'Normal'},{id:1,name:'Media'},{id:2,name:'Alta'}];
+const roomPriorityLabel = (campus,id)=>roomPriorityChoices[technologyPriority(campus,id)].name;
 
 function changeTechnologySpace(data, schoolId, teacherId, uses) {
   const room=technologySpace(data,schoolId);
@@ -729,13 +752,24 @@ function changeTechnologySpace(data, schoolId, teacherId, uses) {
   return next;
 }
 
-function storeTechnologySpace(teacherId, uses) {
+function storeTechnologySpace(teacherId, uses, priority) {
   const campus=get('schools',school);
-  if (campus?.technologyRoom && usesTechnologySpace(campus,teacherId)===uses) { notify('Este docente ya tiene ese uso del aula.'); return; }
-  db=changeTechnologySpace(db,school,teacherId,uses);
+  const usageChanged=!campus?.technologyRoom||usesTechnologySpace(campus,teacherId)!==uses;
+  const previous=campus?.technologyRoomPriorities?.[teacherId];
+  const priorityChanged=priority&&(technologyPriority(campus,teacherId)!==priority.level||(previous?.topic??'')!==priority.topic);
+  if (!usageChanged&&!priorityChanged) { notify('La configuración del aula ya está guardada.'); return; }
+  if (usageChanged) db=changeTechnologySpace(db,school,teacherId,uses);
+  if (priorityChanged) {
+    const current=get('schools',school);
+    const levels={...current.technologyRoomPriorities};
+    if (priority.level||priority.topic) levels[teacherId]=priority;
+    else delete levels[teacherId];
+    current.technologyRoomPriorities=levels;
+  }
   const teacher=get('teachers',teacherId);
-  changed(`${uses?'Asignó el taller de Tecnología a':'Retiró la reserva del taller de Tecnología a'} ${teacher.name}`);
-  notify(`${teacher.name} · ${uses?'usará el taller':'usará otro salón'}.`);
+  const event=uses?'usará el taller':'usará otro salón';
+  changed(`Configuró el aula de Tecnología · ${teacher.name} ${event}${priorityChanged?` · prioridad ${roomPriorityLabel(get('schools',school),teacherId).toLowerCase()}`:''}`);
+  notify(`Configuración guardada para ${teacher.name}.`);
 }
 
 function renderSchedule() {
@@ -787,7 +821,8 @@ function renderSchedule() {
   const metadata = `<div class="print-only"><h1 class="print-title">${esc(selected.name)} · ${esc(caption)}</h1><p>${esc(activeCycle)} · ${esc(currentTurn?.name ?? '')} · ${esc(snap.label)}${snap.date ? ` · Vigente desde ${esc(snap.date)}` : ''}</p></div>`;
   const teachers = technologyView&&technologyRoom&&draft ? technologyTeachers(source,school) : [];
   if (teachers.length&&!teachers.some(row=>row.id===technologyTeacher)) technologyTeacher=teachers[0].id;
-  const roomEditor = teachers.length ? `<div class="filters screen-only room-editor"><label>Docente para el aula<select id="technology-teacher" ${worker?'disabled':''}>${options(teachers,technologyTeacher,row=>`${row.name}${usesTechnologySpace(selected,row.id)?' · Usa el taller':''}`)}</select></label><label>Uso del aula<select id="technology-use" ${worker?'disabled':''}>${options(roomUseChoices,usesTechnologySpace(selected,technologyTeacher)?'yes':'no')}</select></label>${btn('Guardar uso','save-technology-use',{class:'small',disabled:!!worker})}<p class="small-text muted">El cambio se aplica a las clases de Tecnología del docente en este plantel.</p></div>` : '';
+  const note = selected?.technologyRoomPriorities?.[technologyTeacher]?.topic??'';
+  const roomEditor = teachers.length ? `<div class="filters screen-only room-editor"><label>Docente para el aula<select id="technology-teacher" ${worker?'disabled':''}>${options(teachers,technologyTeacher,row=>`${row.name}${usesTechnologySpace(selected,row.id)?' · Usa el taller':''}`)}</select></label><label>Uso del aula<select id="technology-use" ${worker?'disabled':''}>${options(roomUseChoices,usesTechnologySpace(selected,technologyTeacher)?'yes':'no')}</select></label><label>Prioridad<select id="technology-priority" ${worker?'disabled':''}>${options(roomPriorityChoices,technologyPriority(selected,technologyTeacher))}</select></label><label>Tema o motivo<input id="technology-topic" value="${esc(note)}" maxlength="120" placeholder="Opcional" ${worker?'disabled':''}></label>${btn('Guardar configuración','save-technology-use',{class:'small',disabled:!!worker})}<p class="small-text muted">La prioridad orienta la generación de las clases de Tecnología que reservan el taller. Los horarios se conservan al guardar.</p></div>` : '';
   const grid = technologyView&&!technologyRoom ? empty(draft?'Selecciona el espacio en Carga horaria → Configurar bloques de todas las materias.':'Esta versión se publicó antes de configurar el aula de Tecnología.') : currentTurn ? (technologyView&&!filtered.length ? empty('El aula no tiene reservas en este turno.') : '') + drawGrid(source, currentTurn, filtered, draft) : empty('Agrega un turno en Configuración.');
   return heading + summary + notices.join('') + panel(technologyView ? caption : 'Cuadrícula semanal', filters + roomEditor + metadata + grid, buttons);
 }
@@ -802,13 +837,19 @@ function drawGrid(source, currentTurn, sessions, editable) {
     const meta = `${view === 'group' ? teacher?.name ?? '' : `${group?.name ?? ''} · ${teacher?.name ?? ''}`}${session.room ? ` · ${get('rooms',session.room,source)?.name ?? ''}` : ''}`;
     const tag = editable ? 'button' : 'div';
     const attrs = editable ? `type="button" data-action="session" data-id="${esc(session.id)}" draggable="${!session.locked && !worker}" ${worker ? 'disabled' : ''}` : '';
-    return `<${tag} ${attrs} class="lesson" style="--group:${color(group?.color)}"><strong>${esc(title)} ${session.locked ? `<span title="Sesión bloqueada">${icon('lock')}</span>` : ''}</strong><small>${esc(meta)}</small></${tag}>`;
+    const campus=get('schools',session.school,source);
+    const ranked=view==='technologyRoom'&&isTechnology(subject?.name)&&technologyPriority(campus,session.teacher);
+    return `<${tag} ${attrs} class="lesson" style="--group:${color(group?.color)}"><strong>${esc(title)} ${session.locked ? `<span title="Sesión bloqueada">${icon('lock')}</span>` : ''}</strong><small>${esc(meta)}</small>${ranked?`<small class="room-priority-mark">Prioridad ${roomPriorityLabel(campus,session.teacher).toLowerCase()}${campus.technologyRoomPriorities[session.teacher].topic?` · ${esc(campus.technologyRoomPriorities[session.teacher].topic)}`:''}</small>`:''}</${tag}>`;
   };
   const rows = currentTurn.rows.map((row, idx) => {
     const header = `<th scope="row">${esc(row.name)}<br><small class="muted">${row.start}–${row.end}</small></th>`;
     if (row.break) return `<tr class="break-row">${header}<td colspan="${currentTurn.days.length}">Receso</td></tr>`;
     return `<tr>${header}${currentTurn.days.map(day => {
       const here = sessions.filter(s => s.day === day && s.slots.includes(row.id));
+      if (view==='technologyRoom') {
+        const rank = entry=>isTechnology(get('subjects',entry.subject,source)?.name)?technologyPriority(get('schools',entry.school,source),entry.teacher):0;
+        here.sort((a,b)=>rank(b)-rank(a));
+      }
       const target = moving && !move.swap && moving.turn === currentTurn.id && (moving.day!==day||moving.row!==idx) ? placement(m.tasks[moving.id],day,idx) : null;
       const canMove = target && !conflict(m,target,db.sessions);
       return `<td data-day="${day}" data-row="${idx}">${here.map(cards).join('')}${canMove ? `<button type="button" class="button selected slot-target screen-only" data-action="place" data-day="${day}" data-row="${idx}" aria-label="Mover a ${DAYS[day]} a las ${row.start}">Mover aquí</button>` : ''}</td>`;
@@ -1581,7 +1622,10 @@ document.addEventListener('change',({target})=>{
   if (target.name==='grade-teacher'||target.name==='grade-destination') $('#grade-options').textContent='';
   if (target.id==='technology-teacher') {
     technologyTeacher=value;
-    $('#technology-use').value=usesTechnologySpace(get('schools',school),value)?'yes':'no';
+    const campus=get('schools',school);
+    $('#technology-use').value=usesTechnologySpace(campus,value)?'yes':'no';
+    $('#technology-priority').value=String(technologyPriority(campus,value));
+    $('#technology-topic').value=campus.technologyRoomPriorities?.[value]?.topic??'';
     return;
   }
   if (target.id==='schedule-pdf') { void loadPdf(target.files[0]); return; }
@@ -1621,7 +1665,7 @@ document.addEventListener('click',event=>{
     'scan-grade-swaps':showGradeSwaps,
     'confirm-grade-swap':()=>confirmGradeSwap(...id.split('|')),
     'swap-subjects':()=>openSubjectSwap(id),
-    'save-technology-use':()=>storeTechnologySpace(technologyTeacher,$('#technology-use').value==='yes'),
+    'save-technology-use':()=>storeTechnologySpace(technologyTeacher,$('#technology-use').value==='yes',{level:Number($('#technology-priority').value),topic:$('#technology-topic').value.trim().slice(0,120)}),
     'remove-demo-teachers':removeDemoTeachers,
     'pdf-import':openPdfImport,
     'pdf-validate':verifyPdfPreview,
