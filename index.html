@@ -9,6 +9,7 @@
   <style>:root{color-scheme:light;--ink:#14243b;--muted:#50637a;--line:#dce5ee;--bg:#f4f7fb;--nav:#12273e;--teal:#08796e;--ice:#e9f6f4;--white:#fff;--shadow:0 2px 9px #233b5510;font-family:'Segoe UI',system-ui,sans-serif;color:var(--ink);background:var(--bg)}
 [hidden]{display:none!important}
 .room-teachers{margin:16px 0 0;padding:10px 12px;border:1px solid #cad8e4;border-radius:9px}.room-teachers legend{font-weight:700;padding:0 5px}.room-teacher-list{display:grid;gap:5px;max-height:180px;overflow:auto;padding:6px 3px}.room-teacher-list .inline{align-items:center;flex-wrap:nowrap}
+.room-editor{border-top:1px solid #e8eef5;padding-top:10px;align-items:end}.room-editor p{flex-basis:100%;margin:0}.session-room-editor{margin-top:12px;padding:10px 12px;border:1px solid #d5e1ea;border-radius:9px}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 dialog:has(.availability-matrix){width:min(900px,calc(100% - 22px))}
 .availability-scroll{margin-top:14px;max-height:min(45vh,480px);overflow:auto;border:1px solid #cad8e4;border-radius:11px}
@@ -685,6 +686,58 @@ function scheduleSource() {
   return version === 'draft' ? { data:db, sessions:db.sessions, label:'Borrador' } : db.versions.find(row => row.id === version) ?? { data:db, sessions:db.sessions, label:'Borrador' };
 }
 
+let technologyTeacher = '';
+
+function technologyTeachers(data, schoolId) {
+  const turnIds = new Set(data.turns.filter(row=>row.school===schoolId).map(row=>row.id));
+  const groupIds = new Set(data.groups.filter(row=>turnIds.has(row.turn)).map(row=>row.id));
+  const subjectIds = new Set(data.subjects.filter(row=>row.school===schoolId&&isTechnology(row.name)).map(row=>row.id));
+  const teacherIds = new Set(data.loads.filter(row=>groupIds.has(row.group)&&subjectIds.has(row.subject)).map(row=>row.teacher));
+  return data.teachers.filter(row=>row.contracts[schoolId]&&teacherIds.has(row.id)).sort((a,b)=>groupOrder.compare(a.name,b.name));
+}
+
+function technologySpace(data, schoolId) {
+  const campus = get('schools',schoolId,data);
+  const roomId = campus?.technologyRoom ?? data.subjects.find(row=>row.school===schoolId&&isTechnology(row.name)&&row.requiredRoom)?.requiredRoom;
+  return data.rooms.find(row=>row.id===roomId&&row.school===schoolId);
+}
+
+const usesTechnologySpace = (campus,id) => !Array.isArray(campus?.technologyRoomTeachers)||campus.technologyRoomTeachers.includes(id);
+const roomUseChoices = [{id:'yes',name:'Usará el taller'},{id:'no',name:'Usará otro salón'}];
+
+function changeTechnologySpace(data, schoolId, teacherId, uses) {
+  const room=technologySpace(data,schoolId);
+  const teachers=technologyTeachers(data,schoolId);
+  if (!room || !teachers.some(row=>row.id===teacherId)) throw new Error('Selecciona un docente con carga de Tecnología y un aula configurada.');
+  const next=copy(data);
+  const campus=get('schools',schoolId,next);
+  const selected=new Set(campus.technologyRoomTeachers??teachers.map(row=>row.id));
+  if (uses) selected.add(teacherId);
+  else selected.delete(teacherId);
+  campus.technologyRoom=room.id;
+  campus.technologyRoomTeachers=[...selected];
+  const assignments=new Map();
+  for (const load of next.loads) {
+    const subject=get('subjects',load.subject,next);
+    const group=get('groups',load.group,next);
+    if (load.teacher!==teacherId||subject?.school!==schoolId||!isTechnology(subject.name)||get('turns',group?.turn,next)?.school!==schoolId) continue;
+    if (uses) load.room=room.id;
+    else if (load.room===room.id||load.room===subject.requiredRoom) load.room='';
+    assignments.set(load.id,load.room);
+  }
+  next.sessions=next.sessions.map(row=>assignments.has(row.load)&&row.school===schoolId?{...row,room:assignments.get(row.load)}:row);
+  return next;
+}
+
+function storeTechnologySpace(teacherId, uses) {
+  const campus=get('schools',school);
+  if (campus?.technologyRoom && usesTechnologySpace(campus,teacherId)===uses) { notify('Este docente ya tiene ese uso del aula.'); return; }
+  db=changeTechnologySpace(db,school,teacherId,uses);
+  const teacher=get('teachers',teacherId);
+  changed(`${uses?'Asignó el taller de Tecnología a':'Retiró la reserva del taller de Tecnología a'} ${teacher.name}`);
+  notify(`${teacher.name} · ${uses?'usará el taller':'usará otro salón'}.`);
+}
+
 function renderSchedule() {
   const snap = scheduleSource();
   const source = snap.data;
@@ -693,8 +746,7 @@ function renderSchedule() {
   const currentTurn = get('turns', turn, source);
   const selected = get('schools',school,source);
   const technologyView = view === 'technologyRoom';
-  const technologyRoomId = selected?.technologyRoom ?? source.subjects.find(row=>row.school===school&&isTechnology(row.name)&&row.requiredRoom)?.requiredRoom;
-  const technologyRoom = source.rooms.find(row=>row.id===technologyRoomId&&row.school===school);
+  const technologyRoom = technologySpace(source,school);
   const lists = {group:sortGroups(source.groups.filter(row => row.turn === turn)),teacher:source.teachers.filter(row => row.contracts[school]),space:source.rooms.filter(row => row.school === school),school:[],technologyRoom:[]};
   const list = lists[view];
   if (!list.some(row => row.id === item)) item = list[0]?.id ?? '';
@@ -733,8 +785,11 @@ function renderSchedule() {
     notices.push(`<div class="notice"><strong>${move.swap ? 'Intercambiar sesión' : 'Mover sesión'}</strong><p class="hint">${instruction}</p>${btn('Cancelar selección','cancel-move',{class:'small'})}</div>`);
   }
   const metadata = `<div class="print-only"><h1 class="print-title">${esc(selected.name)} · ${esc(caption)}</h1><p>${esc(activeCycle)} · ${esc(currentTurn?.name ?? '')} · ${esc(snap.label)}${snap.date ? ` · Vigente desde ${esc(snap.date)}` : ''}</p></div>`;
+  const teachers = technologyView&&technologyRoom&&draft ? technologyTeachers(source,school) : [];
+  if (teachers.length&&!teachers.some(row=>row.id===technologyTeacher)) technologyTeacher=teachers[0].id;
+  const roomEditor = teachers.length ? `<div class="filters screen-only room-editor"><label>Docente para el aula<select id="technology-teacher" ${worker?'disabled':''}>${options(teachers,technologyTeacher,row=>`${row.name}${usesTechnologySpace(selected,row.id)?' · Usa el taller':''}`)}</select></label><label>Uso del aula<select id="technology-use" ${worker?'disabled':''}>${options(roomUseChoices,usesTechnologySpace(selected,technologyTeacher)?'yes':'no')}</select></label>${btn('Guardar uso','save-technology-use',{class:'small',disabled:!!worker})}<p class="small-text muted">El cambio se aplica a las clases de Tecnología del docente en este plantel.</p></div>` : '';
   const grid = technologyView&&!technologyRoom ? empty(draft?'Selecciona el espacio en Carga horaria → Configurar bloques de todas las materias.':'Esta versión se publicó antes de configurar el aula de Tecnología.') : currentTurn ? (technologyView&&!filtered.length ? empty('El aula no tiene reservas en este turno.') : '') + drawGrid(source, currentTurn, filtered, draft) : empty('Agrega un turno en Configuración.');
-  return heading + summary + notices.join('') + panel(technologyView ? caption : 'Cuadrícula semanal', filters + metadata + grid, buttons);
+  return heading + summary + notices.join('') + panel(technologyView ? caption : 'Cuadrícula semanal', filters + roomEditor + metadata + grid, buttons);
 }
 
 function drawGrid(source, currentTurn, sessions, editable) {
@@ -1325,7 +1380,9 @@ function editSession(id) {
   if (move?.swap && move.id!==id) { relocate(move.id,row.day,row.row,id); return; }
   const task = model().tasks[id];
   const regroup = !task || task.size!==row.slots.length;
-  modal('Editar sesión',`<p class="hint">${esc(task?.label ?? get('subjects',row.subject)?.name)} · ${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}</p>${regroup?'<p class="hint">Esta sesión requiere reagruparse según la distribución semanal. Puedes conservarla como referencia y generar un borrador compatible.</p>':''}<div class="actions hint">${btn(row.locked?'Desbloquear':'Bloquear','lock',{id,disabled:regroup&&!row.locked})}${btn('Mover a…','move',{id,disabled:row.locked||regroup})}${btn('Intercambiar…','swap',{id,disabled:row.locked||regroup})}</div>`);
+  const canEditRoom = row.school===school&&isTechnology(get('subjects',row.subject)?.name)&&Boolean(technologySpace(db,school));
+  const roomEditor = canEditRoom ? `<div class="session-room-editor">${fields(select('Uso del aula de Tecnología','session-room-use',roomUseChoices,usesTechnologySpace(get('schools',school),row.teacher)?'yes':'no'))}<p class="hint small-text">Se aplica a las clases de Tecnología de este docente en el plantel.</p></div>` : '';
+  modal('Editar sesión',`<p class="hint">${esc(task?.label ?? get('subjects',row.subject)?.name)} · ${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}</p>${regroup?'<p class="hint">Esta sesión requiere reagruparse según la distribución semanal. Puedes conservarla como referencia y generar un borrador compatible.</p>':''}${roomEditor}<div class="actions hint">${btn(row.locked?'Desbloquear':'Bloquear','lock',{id,disabled:regroup&&!row.locked})}${btn('Mover a…','move',{id,disabled:row.locked||regroup})}${btn('Intercambiar…','swap',{id,disabled:row.locked||regroup})}</div>`,canEditRoom ? form=>storeTechnologySpace(row.teacher,form.get('session-room-use')==='yes') : undefined,'Guardar uso del aula');
 }
 
 function relocate(id,day,row,swapId) {
@@ -1395,6 +1452,11 @@ $('#form').addEventListener('submit',event=>{
 
 document.addEventListener('change',({target})=>{
   const value=target.value;
+  if (target.id==='technology-teacher') {
+    technologyTeacher=value;
+    $('#technology-use').value=usesTechnologySpace(get('schools',school),value)?'yes':'no';
+    return;
+  }
   if (target.id==='schedule-pdf') { void loadPdf(target.files[0]); return; }
   if (target.name==='pdf-turn') { $('[name=pdf-turn-name]').disabled=value!=='new'; }
   if ($('#pdf-check') && target.closest('#fields')) { $('#pdf-check').textContent=''; $('#form-error').textContent=''; }
@@ -1428,6 +1490,7 @@ document.addEventListener('click',event=>{
     redo:()=>{history.push(copy(db.sessions));result=undefined;setSessions(future.pop(),'Rehizo un cambio del horario',false);},
     'attach-teacher':attachTeacher,
     'subject-rules':openSubjectRules,
+    'save-technology-use':()=>storeTechnologySpace(technologyTeacher,$('#technology-use').value==='yes'),
     'remove-demo-teachers':removeDemoTeachers,
     'pdf-import':openPdfImport,
     'pdf-validate':verifyPdfPreview,
