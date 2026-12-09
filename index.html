@@ -8,12 +8,35 @@
   <link rel="icon" href="data:,">
   <style>:root{color-scheme:light;--ink:#14243b;--muted:#50637a;--line:#dce5ee;--bg:#f4f7fb;--nav:#12273e;--teal:#08796e;--ice:#e9f6f4;--white:#fff;--shadow:0 2px 9px #233b5510;font-family:'Segoe UI',system-ui,sans-serif;color:var(--ink);background:var(--bg)}
 [hidden]{display:none!important}
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+dialog:has(.availability-matrix){width:min(900px,calc(100% - 22px))}
+.availability-scroll{margin-top:14px;max-height:min(45vh,480px);overflow:auto;border:1px solid #cad8e4;border-radius:11px}
+.availability-matrix{width:100%;min-width:580px;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:.9rem;text-align:center}
+.availability-matrix th,.availability-matrix td{padding:0;border-right:1px solid #d5e1ea;border-bottom:1px solid #d5e1ea}
+.availability-matrix tr>:last-child{border-right:0}
+.availability-matrix tbody tr:last-child>*{border-bottom:0}
+.availability-matrix thead th{position:sticky;top:0;z-index:2;background:#eaf2f9}
+.availability-matrix tr>th:first-child{width:124px;text-align:left;padding:8px 12px;position:sticky;left:0;z-index:1;background:#f0f5fa}
+.availability-matrix thead tr>th:first-child{z-index:3;background:#eaf2f9}
+.availability-matrix small{display:block;font-size:.76rem;line-height:1.2;margin-top:4px;font-weight:500}
+.availability-day,.availability-cell{width:100%;min-height:45px;border:0;border-radius:0;background:transparent;color:inherit}
+.availability-day{display:flex;align-items:center;justify-content:center;gap:6px;padding:7px 3px;font-size:.87rem;font-weight:700;line-height:1.15}
+.availability-day-icon{background:#176577;color:#fff;border-radius:5px;flex:none;min-width:17px;line-height:17px;font-weight:800}
+.availability-cell{font-size:1.35rem;font-weight:750}
+.availability-matrix button:hover{box-shadow:inset 0 0 0 2px currentColor}
+.availability-matrix button:focus-visible{outline-offset:-4px}
+.availability-yes{background:#e3f4eb;color:#056242}.availability-no{background:#fcecef;color:#9d243a}.availability-partial{background:#e5f2fb;color:#164a88}.availability-prefer{background:#f1eafb;color:#61318b}
+.availability-matrix .availability-break>*{background:#fbf0d6!important;color:#674c16;padding:8px}
+.availability-matrix .availability-break th:first-child{padding-left:12px}
+.availability-legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 13px;margin:10px 0;font-size:.85rem}
+.availability-legend span{display:inline-flex;align-items:center;gap:5px}.availability-legend b{display:inline-grid;place-items:center;border-radius:5px;width:22px;height:22px;font-size:1rem}
+.availability-copy{margin:12px 0;font-size:.9rem}.availability-copy summary{cursor:pointer;font-weight:650}.availability-copy .inline{padding:8px 0;align-items:flex-end}.availability-copy label{display:grid;gap:3px}
+.pdf-upload{margin-top:16px}.pdf-upload input{width:100%}.pdf-summary{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.pdf-summary span{background:#edf5f7;border-radius:7px;padding:6px 9px;font-size:.87rem}.pdf-preview-grid{max-height:44vh;overflow:auto;border:1px solid #cad8e4;border-radius:9px;margin:12px 0}.pdf-preview-grid .data-table{min-width:680px}.pdf-preview-grid .data-table th{position:sticky;top:0;background:#edf4fa;z-index:1}.pdf-preview-grid .data-table th,.pdf-preview-grid .data-table td{padding:6px 8px;text-align:left}.pdf-preview-grid input:not([type=checkbox]){width:100%;min-width:115px;font-size:.86rem}.pdf-preview-grid input[name^=teacher]{min-width:190px}.pdf-source{display:block;white-space:normal;color:var(--muted)}dialog:has(.pdf-preview-grid){width:min(1000px,calc(100% - 22px))}#form-error{white-space:pre-line;max-height:26vh;overflow:auto}
 *{box-sizing:border-box}body{margin:0;min-height:100vh}button,input,select{font:inherit}button,select{cursor:pointer}button:disabled{cursor:default;opacity:.48}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #268fbd;outline-offset:2px}h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,4vw,3rem);letter-spacing:-.055em;line-height:1.05}h2{font-size:1.23rem;letter-spacing:-.02em}h3{font-size:1rem}.muted{color:var(--muted)}.small-text,small{font-size:.875rem}.hint{color:var(--muted);margin-top:.5rem;line-height:1.5}.sidebar{position:fixed;inset:0 auto 0 0;width:222px;background:var(--nav);color:#fff;display:flex;flex-direction:column;padding:25px 14px;z-index:3}.brand{display:flex;align-items:center;gap:12px;padding:6px 11px 29px;font-size:1.15rem;font-weight:500;line-height:1.12}.brand strong{color:#71decf}.brand-icon{background:#08796e;color:white;padding:10px;border-radius:13px;display:grid;place-items:center}.icon{width:20px;height:20px;display:inline-block;vertical-align:middle;flex:none}.sidebar nav{display:grid;gap:5px}.sidebar nav button,.text-button{border:0;background:transparent;color:#c8d5e2;text-align:left}.sidebar nav button{width:100%;padding:11px 12px;border-radius:9px;display:flex;gap:11px;align-items:center;font-size:.93rem;font-weight:600}.sidebar nav button:hover,.sidebar nav [aria-current=page]{background:#214653;color:#fff}.sidebar nav [aria-current=page] .icon{color:#80e9d9}.side-bottom{margin-top:auto;border-top:1px solid #ffffff25;padding:14px 5px 0}.private-label{display:flex;gap:8px;align-items:center;color:#dce9f4;font-size:.8rem}.text-button{margin-top:12px;text-decoration:underline;text-underline-offset:3px;font-size:.84rem;padding:0}.workspace{margin-left:222px}.topbar{height:70px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 30px;gap:12px}.plantel,.top-actions,.actions,.filters,.inline,.pills{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.plantel{flex-wrap:nowrap;min-width:0}.plantel select{border:0;font-weight:650;min-width:0;max-width:min(46vw,460px);white-space:nowrap;text-overflow:ellipsis;padding:.4rem 1.8rem .4rem .2rem}.plantel span{height:12px;width:12px;border-radius:4px;flex:none}.avatar{width:35px;height:35px;border-radius:50%;background:#deeeeb;color:#05675d;display:grid;place-items:center;font-weight:750}.button,.icon-button{background:white;color:var(--ink);border:1px solid #cad7e4;border-radius:9px;min-height:42px;padding:8px 13px;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}.button:hover,.icon-button:hover{background:#edf4fa}.button.primary{background:var(--teal);border-color:var(--teal);color:white}.button.primary:hover{background:#07685f}.button.small{min-height:35px;font-size:.85rem}.icon-button{min-height:36px;min-width:37px;padding:5px 9px}.icon-button .icon{width:17px;height:17px}.selected{border-color:var(--teal);background:var(--ice);color:#055e55}.danger{color:#a23030}.workspace main{max-width:1600px;margin:0 auto;padding:30px}.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;margin-bottom:22px}.section-tag{color:#116d64;font-weight:700;font-size:.84rem;margin-bottom:10px;display:flex;align-items:center;gap:8px}.section-tag .icon{width:17px;height:17px}.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:17px}.metric,.panel,.notice{background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow)}.metric{padding:15px 16px;display:flex;gap:13px;align-items:center;min-width:0}.metric-icon{color:#10675f;background:#e9f5f2;border-radius:9px;padding:9px;line-height:1}.metric strong{display:block;font-size:1.3rem;line-height:1.1;overflow-wrap:anywhere}.metric span:not(.metric-icon){color:var(--muted);font-size:.85rem}.panel{margin-bottom:15px;overflow:hidden}.panel-heading{padding:16px 18px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.panel-body{padding:0 18px 17px}.filters{padding:0 18px 14px}.filters label{display:grid;gap:3px;color:var(--muted);font-size:.86rem}.filters select{min-height:38px;color:var(--ink);font-size:.93rem}.schedule-wrap{overflow:auto}.schedule{border-collapse:separate;border-spacing:0;width:100%;min-width:680px;table-layout:fixed;font-size:.91rem}.schedule th,.schedule td{border-top:1px solid var(--line);border-right:1px solid var(--line);padding:7px;vertical-align:top}.schedule tr>*:last-child{border-right:0}.schedule thead th{background:#edf3f8;text-align:left;padding:11px;font-weight:700}.schedule tr>th:first-child{width:116px;background:#f8fafc;text-align:left;padding:9px 11px;font-size:.88rem}.schedule td{height:61px}.schedule .break-row th,.schedule .break-row td{background:#f1f5f9;color:#50637a;font-size:.85rem;height:34px}.lesson{display:block;width:100%;padding:6px 7px 6px 9px;text-align:left;color:#1c3049;background:color-mix(in srgb,var(--group) 12%,white);border:1px solid color-mix(in srgb,var(--group) 37%,white);border-left:4px solid var(--group);border-radius:6px;margin-bottom:3px;min-height:42px;overflow-wrap:anywhere}.lesson strong{font-size:.91rem;display:block}.lesson small{font-size:.79rem;color:#40536b;display:block}.lesson .icon{width:13px;height:13px}.slot-target{display:block;width:100%;min-height:36px;font-size:.8rem}.status{border-radius:20px;padding:5px 9px;font-size:.82rem;font-weight:700;background:#e9f0f7;color:#36516b}.status.good{background:#e7f7ee;color:#186043}.status.warn{background:#fff3d5;color:#784c16}.notice{padding:12px 16px;margin:0 0 15px;border-left:4px solid #247d9b}.notice ul{margin:.45rem 0;padding-left:1.3rem}.notice details{margin-top:.4rem}.table-scroll{overflow:auto}.data-table{width:100%;border-collapse:collapse;font-size:.93rem}.data-table th,.data-table td{text-align:left;padding:11px 14px;border-top:1px solid var(--line);white-space:nowrap}.data-table thead{background:#eff4f8}.data-table td:last-child{text-align:right}.identity{font-weight:700}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:13px}.group-card{border:1px solid var(--line);border-top:4px solid var(--group);background:color-mix(in srgb,var(--group) 8%,white);border-radius:10px;padding:13px;display:grid;gap:7px}.tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px}.empty{padding:20px 18px;color:var(--muted)}select,input{min-height:40px;border:1px solid #bdcede;border-radius:8px;padding:6px 10px;background:#fff;color:var(--ink)}select{appearance:none;padding-right:32px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23465d74' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 9px center no-repeat}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.fields label,label.field{display:grid;gap:5px;font-weight:600;font-size:.9rem}.fields label:has(input[type=checkbox]){display:flex;align-items:center}.fields input,.fields select{width:100%;min-width:0}input[type=color]{padding:3px;width:100%;min-width:55px}input[type=checkbox]{min-height:20px;width:20px;accent-color:var(--teal)}.fields .wide{grid-column:1/-1}.edit-rows{margin-top:13px;display:grid;gap:7px}.edit-row{display:grid;grid-template-columns:1.4fr .9fr .9fr auto;gap:5px;align-items:center}.edit-row>*{min-width:0;width:100%}.availability td,.availability th{padding:6px!important;text-align:center!important}.availability select{font-size:.86rem}.availability select[data-value=no]{background-color:#fff0ef}.availability select[data-value=prefer]{background-color:#e7f6ee}.dialog-head,.dialog-actions{display:flex;justify-content:space-between;align-items:center;gap:10px}.dialog-head{margin-bottom:14px}.dialog-actions{justify-content:flex-end;margin-top:15px}dialog{border:1px solid var(--line);border-radius:16px;width:min(650px,calc(100% - 22px));max-height:88dvh;overflow:auto;padding:20px;box-shadow:0 22px 90px #0f203a45;color:var(--ink)}dialog::backdrop{background:#0b21308a}#form-error{color:#9f2525;margin-top:8px}#message{position:fixed;bottom:20px;right:20px;background:#15364a;color:white;border-radius:10px;padding:13px 17px;max-width:min(400px,90vw);z-index:8;box-shadow:0 5px 17px #0003}.print-only{display:none}
 @media(max-width:1050px){.sidebar{width:177px}.workspace{margin-left:177px}.workspace main,.topbar{padding-left:18px;padding-right:18px}.hero{flex-wrap:wrap;align-items:flex-start}}
 @media(max-width:820px){.sidebar{inset:auto 0 0 0;width:auto;padding:5px 4px calc(5px + env(safe-area-inset-bottom));box-shadow:0 -5px 18px #182a3b24}.sidebar .brand,.side-bottom{display:none}.sidebar nav{display:flex;justify-content:space-around;gap:0}.sidebar nav button{flex:1;flex-direction:column;justify-content:center;gap:4px;padding:6px 2px;font-size:clamp(.61rem,1.8vw,.8rem);text-align:center}.sidebar .icon{width:18px;height:18px}.workspace{margin:0;padding-bottom:67px}.workspace main{padding:19px 12px}.topbar{height:59px;padding:0 12px}.avatar{display:none}#message{bottom:75px}.summary{gap:6px}.metric{padding:10px 6px;gap:5px}.metric strong{font-size:1rem}.metric-icon{display:none}.metric span:not(.metric-icon){font-size:.76rem}.hero{margin-bottom:14px}.panel-heading,.filters{padding-left:11px;padding-right:11px}}
 @media print{@page{size:landscape;margin:12mm}body{background:#fff}.sidebar,.topbar,.hero,.summary,.notice,.panel-heading,.filters,#message,dialog,.screen-only{display:none!important}.workspace{margin:0;padding:0}.workspace main{padding:0}.print-only{display:block}.panel{border:none;box-shadow:none;overflow:visible}.schedule-wrap{overflow:visible}.schedule{min-width:0;width:100%;font-size:10pt}.schedule tr{break-inside:avoid}.schedule .lesson{print-color-adjust:exact;-webkit-print-color-adjust:exact;color:#121c2b}.schedule .lesson strong{font-size:9pt}.schedule .lesson small{font-size:8pt}.schedule td{height:auto}.print-title{font-size:19pt;margin-bottom:10px}.schedule thead th,.schedule tr>th:first-child{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 </style>
-
 </head>
 <body>
   <aside class="sidebar">
@@ -85,7 +108,7 @@ function createModel(data) {
         const slots = rows.map(row => row.id);
         const availability = slots.map(slot => teacher.availability[`${turn.id}|${day}|${slot}`] ?? 'yes');
         const end = rows.at(-1).end;
-        if (availability.includes('no') || teacher.commitments.some(block => block.day === day && first.start < minutes(block.end) + teacher.travel && end + teacher.travel > minutes(block.start))) continue;
+        if (availability.some(state=>state==='no'||state==='partial') || teacher.commitments.some(block => block.day === day && first.start < minutes(block.end) + teacher.travel && end + teacher.travel > minutes(block.start))) continue;
         domain.push({ day, slots, row: rowIndex, start: first.start, end, preferred: availability.filter(value => value === 'prefer').length });
       }
     }
@@ -246,6 +269,201 @@ function solve(data, previous = [], options = {}) {
 }
 
 if (typeof importScripts === 'function') self.onmessage = ({ data }) => self.postMessage(solve(data.data, data.previous, data.options));
+</script><script>'use strict';
+
+const pdfDay = ['lu|lun|lunes','ma|mar|martes','mi|mie|miercoles','ju|jue|jueves','vi|vie|viernes','sa|sab|sabado','do|dom|domingo'];
+const pdfKey = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const groupKey = value => pdfKey(value).replace(/^(primero|segundo|tercero|cuarto|quinto|sexto|[1-6])\s*(?:o\s+)?([a-z])$/u,(_match,grade,letter)=>`${['primero','segundo','tercero','cuarto','quinto','sexto'].includes(grade) ? ['primero','segundo','tercero','cuarto','quinto','sexto'].indexOf(grade)+1 : grade} ${letter}`).replace(/^([1-6])([a-z])$/,'$1 $2');
+const pdfTime = (hour,minute) => `${String(hour).padStart(2,'0')}:${minute}`;
+const pdfMinutes = time => Number(time.slice(0,2))*60+Number(time.slice(3));
+const pdfRange = /^\s*(?:(?:m[oó]d(?:ulo)?\.?\s*)?\d{1,2}\s+|(?:receso|descanso)\s+)?(\d{1,2})[:.](\d{2})\s*(?:[-−–—]|a)\s*(\d{1,2})[:.](\d{2})\s*$/i;
+
+function pdfLines(items) {
+  const lines = [];
+  for (const point of [...items].sort((a,b)=>a.y-b.y||a.x-b.x)) {
+    const tail = lines.at(-1);
+    if (!tail || Math.abs(tail.y-point.y)>Math.max(2,Math.min(4,point.h*.35))) lines.push({y:point.y,items:[point]});
+    else tail.items.push(point);
+  }
+  return lines.map(line=>({...line,items:line.items.sort((a,b)=>a.x-b.x),text:line.items.map(point=>point.text).join(' ')}));
+}
+
+function parsePdfPage(items, number) {
+  const lines = pdfLines(items);
+  const heading = lines.map(line=>line.text.match(/^\s*(?:profesor(?:a)?|docente)(?:\s*[:.\-]\s*|\s+)(.+?)\s*$/iu)).find(Boolean);
+  if (!heading) return {number,warning:'No se encontró el encabezado con el nombre del docente. Si el PDF es escaneado, usa una copia con texto reconocible.'};
+  const teacher = heading[1].trim();
+  const headers = lines.map(line=>({y:line.y,days:line.items.flatMap(item=>{
+    const words = [...item.text.matchAll(/\S+/g)];
+    if (!words.length || words.some(word=>!pdfDay.some(day=>day.split('|').includes(pdfKey(word[0]))))) return [];
+    return words.map((word,i)=>({day:pdfDay.findIndex(day=>day.split('|').includes(pdfKey(word[0]))),x:item.x+item.w*(i+.5)/words.length}));
+  })})).find(entry=>entry.days.length>=3&&entry.days.every(({day},i)=>!i||day>entry.days[i-1].day));
+  if (!headers) return {number,warning:`${teacher}: no se encontraron las columnas de días.`};
+  const dayWidth = (headers.days.at(-1).x-headers.days[0].x)/(headers.days.length-1);
+  const left = headers.days[0].x-dayWidth/2;
+  const right = headers.days.at(-1).x+dayWidth/2;
+  if (dayWidth<=12) return {number,warning:`${teacher}: las columnas están demasiado juntas para leerlas con seguridad.`};
+
+  const rows = [];
+  for (const line of lines.filter(line=>line.y>headers.y)) {
+    const labels = line.items.filter(item=>item.x+item.w/2<left);
+    if (!labels.length) continue;
+    const label = labels.map(item=>item.text).join(' ');
+    const time = label.match(pdfRange);
+    if (!time) continue;
+    const start = pdfTime(time[1],time[2]), end = pdfTime(time[3],time[4]);
+    if (Number(time[1])>23||Number(time[3])>23||Number(time[2])>59||Number(time[4])>59||start>=end) continue;
+    rows.push({start,end,y:line.y,h:Math.max(...labels.map(item=>item.h)),break:/^(?:receso|descanso)\b/i.test(label.trim())});
+  }
+  if (!rows.length || rows.some((row,i)=>i&&rows[i-1].end>row.start)) return {number,warning:`${teacher}: no se reconocieron horas de módulo válidas y en orden.`};
+
+  const baselineGaps = rows.slice(1).map((row,i)=>row.y-rows[i].y).sort((a,b)=>a-b);
+  const height = baselineGaps[Math.floor(baselineGaps.length/2)] ?? (rows[0].y-headers.y);
+  const hasSeparateNumbers = rows.some(row=>items.some(item=>item.x+item.w/2<left&&/^\d{1,2}$/.test(item.text)&&item.y<row.y&&item.y>row.y-height*.7));
+  const lowerEdge = row=>row.y+(hasSeparateNumbers?Math.max(2,row.h*.65):height*.45);
+  const sessions = [];
+  for (const [index,row] of rows.entries()) {
+    if (row.break) continue;
+    const top = index ? lowerEdge(rows[index-1]) : Math.max(headers.y+3,row.y-height*.93);
+    const bottom = lowerEdge(row);
+    for (const [col,day] of headers.days.entries()) {
+      const startX = col ? (headers.days[col-1].x+day.x)/2 : left;
+      const endX = col+1<headers.days.length ? (day.x+headers.days[col+1].x)/2 : right;
+      const cell = items.filter(item=>item.x+item.w/2>=startX&&item.x+item.w/2<endX&&item.y>top&&item.y<=bottom&&!/^horario generado|^asc horarios$/i.test(item.text));
+      if (!cell.length) continue;
+      const content = pdfLines(cell).map(line=>line.text.trim());
+      const groupLine = content.find(text=>/^[1-6] [a-z]$/.test(groupKey(text)));
+      const remaining = content.filter(text=>text!==groupLine);
+      const subject = groupLine ? remaining.filter(text=>/\p{L}{2,}/u.test(text)&&!/^receso$/i.test(text)).join(' ').slice(0,100) : '';
+      sessions.push({page:number,teacher,day:day.day,start:row.start,end:row.end,group:groupLine??'',subject,original:content.join(' · ')});
+    }
+  }
+  return {number,teacher,days:headers.days.map(day=>day.day),rows:rows.map(({start,end,break:pause})=>({start,end,break:pause})),sessions};
+}
+
+async function readSchedulePdf(file, progress) {
+  const library = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/5.4.149/';
+  let pdfjs;
+  try { pdfjs = await import(`${library}pdf.min.mjs`); }
+  catch { throw new Error('No se pudo cargar el lector PDF. Verifica tu conexión a internet e inténtalo de nuevo.'); }
+  pdfjs.GlobalWorkerOptions.workerSrc = `${library}pdf.worker.min.mjs`;
+  const task = pdfjs.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,disableFontFace:true,useSystemFonts:false});
+  try {
+    const pdf = await task.promise;
+    const pages = [];
+    for (let number=1;number<=pdf.numPages;number++) {
+      progress(number,pdf.numPages);
+      const page = await pdf.getPage(number);
+      const viewport = page.getViewport({scale:1});
+      const text = await page.getTextContent();
+      const items = text.items.filter(item=>item.str?.trim()).map(item=>{
+        const [x,y] = viewport.convertToViewportPoint(item.transform[4],item.transform[5]);
+        return {text:item.str.trim(),x,y,w:item.width,h:item.height};
+      });
+      pages.push(parsePdfPage(items,number));
+      page.cleanup();
+    }
+    return pages;
+  } finally { await task.destroy(); }
+}
+
+function pdfTurnTemplate(pages) {
+  const days = [...new Set(pages.flatMap(page=>page.days))].sort((a,b)=>a-b);
+  const intervals = new Map(pages.flatMap(page=>page.rows.map(row=>[`${row.start}|${row.end}`,row])));
+  const ordered = [...intervals.values()].sort((a,b)=>a.start.localeCompare(b.start));
+  const rows = [];
+  let module = 0;
+  for (const [i,row] of ordered.entries()) {
+    const previous = ordered[i-1];
+    if (previous?.end>row.start) throw new Error('El PDF combina horarios de módulo incompatibles. Elige un turno existente y selecciona únicamente sus sesiones, o importa un turno por archivo.');
+    if (previous && previous.end<row.start) rows.push({id:`pdf-receso-${i}`,name:'Receso',start:previous.end,end:row.start,break:true});
+    rows.push(row.break ? {...row,id:`pdf-pausa-${i}`,name:'Receso'} : {...row,id:`pdf-modulo-${i}`,name:`Módulo ${++module}`,break:false});
+  }
+  return {days,rows};
+}
+
+function planPdfImport(data, entries, pages, target, makeId) {
+  const next = structuredClone(data);
+  const lookup = (collection,key,value,norm=pdfKey) => next[collection].filter(row=>norm(row[key])===norm(value));
+  const errors = [];
+  const counts = {teachers:0,groups:0,subjects:0,sessions:0,duplicates:0,unconfirmed:0};
+  const turn = next.turns.find(row=>row.id===target.turn&&row.school===target.school) ?? (target.turn ? null : {id:makeId(),school:target.school,name:target.turnName,...pdfTurnTemplate(pages)});
+  if (!turn || !next.schools.some(row=>row.id===target.school)) throw new Error('Selecciona un plantel y turno válidos.');
+  if (!target.turn) {
+    if (!turn.name || next.turns.some(row=>row.school===target.school&&pdfKey(row.name)===pdfKey(turn.name))) throw new Error('Escribe un nombre distinto para el nuevo turno.');
+    next.turns.push(turn);
+  }
+  const newContracts = new Set();
+  const importedTeachers = new Map();
+  const ensureTeacher = name => {
+    const key = pdfKey(name);
+    if (importedTeachers.has(key)) return importedTeachers.get(key);
+    const matches = lookup('teachers','name',name);
+    if (matches.length>1) throw new Error(`Hay más de un docente con el nombre ${name}. Distingue los nombres en el catálogo y en la vista previa.`);
+    const teacher = matches[0] ?? {id:makeId(),name,travel:0,contracts:{},availability:{},commitments:[]};
+    if (!matches.length) { next.teachers.push(teacher); counts.teachers++; }
+    if (!teacher.contracts[target.school]) {
+      teacher.contracts[target.school]={teaching:0,contracted:0,reserved:0};
+      newContracts.add(teacher.id);
+    }
+    importedTeachers.set(key,teacher);
+    return teacher;
+  };
+  const imported = [];
+  const schedules = new Map();
+  if (target.includeEmpty) for (const page of pages.filter(page=>!page.sessions.length)) ensureTeacher(page.teacher);
+
+  for (const entry of entries) {
+    const prefix = `Página ${entry.page} · ${entry.teacher || 'Docente pendiente'} · ${DAYS[entry.day]} ${entry.start}`;
+    const row = turn.rows.findIndex(row=>!row.break&&row.start===entry.start&&row.end===entry.end);
+    if (row<0||!turn.days.includes(entry.day)) { errors.push(`${prefix}: el turno no tiene un módulo con este día y horario.`); continue; }
+    if (!pdfKey(entry.teacher)||!pdfKey(entry.group)) { errors.push(`${prefix}: completa el nombre del docente y el grupo.`); continue; }
+    const teacher = ensureTeacher(entry.teacher);
+    const groups = lookup('groups','name',entry.group,groupKey).filter(group=>group.turn===turn.id);
+    if (groups.length>1) { errors.push(`${prefix}: hay dos grupos equivalentes en este turno. Elige un nombre único.`); continue; }
+    const group = groups[0] ?? {id:makeId(),turn:turn.id,name:entry.group,color:'#168378'};
+    if (!groups.length) { next.groups.push(group); counts.groups++; }
+    const label = entry.subject.trim() || 'Materia por confirmar';
+    const subjectMatches = lookup('subjects','name',label).filter(subject=>subject.school===target.school);
+    const subject = subjectMatches[0] ?? {id:makeId(),school:target.school,name:label,type:''};
+    if (!subjectMatches.length) { next.subjects.push(subject); counts.subjects++; }
+    const existing = next.sessions.find(session=>session.turn===turn.id&&session.day===entry.day&&session.slots.includes(turn.rows[row].id)&&session.teacher===teacher.id&&session.group===group.id&&session.subject===subject.id);
+    const key = `${teacher.id}|${group.id}|${subject.id}|${entry.day}|${row}`;
+    if (existing || schedules.has(key)) { counts.duplicates++; continue; }
+    let load = next.loads.find(load=>load.teacher===teacher.id&&load.group===group.id&&load.subject===subject.id);
+    if (load?.block===2) { errors.push(`${prefix}: la asignación exige bloques dobles. Ajústala antes de importar esta sesión individual.`); continue; }
+    if (!load) {
+      load = {id:makeId(),teacher:teacher.id,group:group.id,subject:subject.id,count:0,block:1,room:''};
+      next.loads.push(load);
+    }
+    const taken = new Set([...next.sessions.filter(session=>session.load===load.id).map(session=>session.id),...imported.filter(session=>session.load===load.id).map(session=>session.id)]);
+    let ordinal = 0;
+    while (taken.has(`${load.id}:${ordinal}`)) ordinal++;
+    const id = `${load.id}:${ordinal}`;
+    load.count = Math.max(load.count,ordinal+1);
+    imported.push({id,load:load.id,day:entry.day,row,prefix});
+    schedules.set(key,id);
+    if (!entry.subject) counts.unconfirmed++;
+  }
+
+  for (const id of newContracts) {
+    const teacher = next.teachers.find(row=>row.id===id);
+    const total = next.loads.filter(load=>load.teacher===id&&next.turns.find(turn=>turn.id===next.groups.find(group=>group.id===load.group)?.turn)?.school===target.school).reduce((sum,load)=>sum+load.count,0);
+    teacher.contracts[target.school] = {teaching:total,contracted:total,reserved:0};
+  }
+  const model = createModel(next);
+  const baseline = createModel(data);
+  errors.push(...model.errors.filter(error=>!baseline.errors.includes(error)));
+  for (const entry of imported) {
+    const candidate = placement(model.tasks[entry.id],entry.day,entry.row);
+    if (!candidate) { errors.push(`${entry.prefix}: la disponibilidad, el espacio requerido o la carga impiden programar la sesión.`); continue; }
+    const problem = conflict(model,candidate,next.sessions);
+    if (problem) { errors.push(`${entry.prefix}: ${problem}`); continue; }
+    next.sessions.push(candidate);
+    counts.sessions++;
+  }
+  return {next,turn,errors,counts};
+}
 </script><script>const portableWorker = URL.createObjectURL(new Blob([document.getElementById('worker-source').textContent], {type:'text/javascript'}));
 'use strict';
 
@@ -407,7 +625,7 @@ function renderSchedule() {
   const metric = (sym, value, label) => `<div class="metric"><span class="metric-icon">${icon(sym)}</span><div><strong>${value}</strong><span>${label}</span></div></div>`;
   const total = schoolTasks.reduce((sum, task) => sum + task.size, 0);
   const assigned = schoolSessions.reduce((sum, task) => sum + task.slots.length, 0);
-  const actions = btn('Imprimir / PDF','print',{icon:'print',disabled:!currentTurn || !filtered.length || !!move}) + (draft ? btn(worker ? 'Cancelar generación' : 'Generar horario','generate',{icon:'play',class:'primary',disabled:!db.loads.length}) : btn('Duplicar como borrador','duplicate',{class:'primary'}));
+  const actions = (draft && selected ? btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!!worker}) : '') + btn('Imprimir / PDF','print',{icon:'print',disabled:!currentTurn || !filtered.length || !!move}) + (draft ? btn(worker ? 'Cancelar generación' : 'Generar horario','generate',{icon:'play',class:'primary',disabled:!db.loads.length}) : btn('Duplicar como borrador','duplicate',{class:'primary'}));
   const heading = labeled('Horarios escolares', 'Genera, revisa y ajusta la semana de cada grupo y docente.', actions);
   if (!selected) return heading + panel('Configura tu primer plantel', `<div class="panel-body"><p class="hint">Agrega una escuela y su turno para empezar a registrar grupos y docentes.</p></div>`, btn('Agregar escuela','edit-schools',{class:'primary'}));
   const filters = `<div class="filters screen-only"><label>Turno<select id="turn-filter">${options(turns,turn)}</select></label><label>Consultar por<select id="view-filter">${options([{id:'group',name:'Grupo'},{id:'teacher',name:'Docente'},{id:'space',name:'Espacio'},{id:'school',name:'Plantel'}],view)}</select></label>${list.length ? `<label>${{group:'Grupo',teacher:'Docente',space:'Espacio'}[view]}<select id="item-filter">${options(list,item)}</select></label>` : ''}<label>Versión<select id="version-filter">${options([{id:'draft',label:'Borrador'},...versions],version,row=>row.label)}</select></label>${draft ? `<label>Preferencia<select id="preference">${options([{id:'spread',name:'Repartir sesiones'},{id:'gaps',name:'Reducir huecos'},{id:'days',name:'Concentrar días'}],preference)}</select></label>`:''}</div>`;
@@ -470,7 +688,7 @@ function renderGroups() {
 
 function renderTeachers() {
   const rows = schoolTeachers();
-  return labeled('Docentes','Registra horas, disponibilidad semanal y compromisos en otros planteles.') + panel('Personal docente',rows.length ? table(['Docente','Contratados','Frente a grupo','Reservados','Acciones'],rows.map(row => {
+  return labeled('Docentes','Registra horas, disponibilidad semanal y compromisos en otros planteles.',btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!school||!!worker})) + panel('Personal docente',rows.length ? table(['Docente','Contratados','Frente a grupo','Reservados','Acciones'],rows.map(row => {
     const quota = row.contracts[school];
     return [esc(row.name),quota.contracted,quota.teaching,quota.reserved,`<div class="inline">${btn('Editar','edit-teachers',{id:row.id,class:'small'})}${btn('Disponibilidad','availability',{id:row.id,class:'small'})}</div>`];
   })) : empty('Agrega un docente o vincula a alguien registrado en otro plantel.'),btn('Agregar docente','edit-teachers',{class:'primary',disabled:!school}) + (db.teachers.some(row=>!row.contracts[school]) && school ? btn('Vincular docente','attach-teacher',{class:'small'}) : ''));
@@ -511,6 +729,69 @@ function modal(title, body, saveHandler, label = 'Guardar') {
   $('#submit').hidden = !saveHandler;
   $('#submit').textContent = label;
   if (!$('#dialog').open) $('#dialog').showModal();
+}
+
+let pdfImport;
+function openPdfImport() {
+  if (!school || worker) return;
+  pdfImport = {school,revision:db.version,pages:[],entries:[]};
+  modal('Importar horarios desde PDF',`<p class="hint">Selecciona un PDF con texto de los horarios por docente. La vista previa conserva los días y horas y te permite revisar los nombres y grupos.</p><p class="hint">Plantel de destino <strong>${esc(get('schools',school).name)}</strong></p><label class="field pdf-upload">Archivo PDF<input type="file" id="schedule-pdf" accept="application/pdf,.pdf"></label><p id="pdf-progress" class="hint" role="status">Se requiere internet para cargar el lector. El archivo se lee en este navegador.</p>`);
+}
+
+async function loadPdf(file) {
+  if (!file) return;
+  const state = pdfImport;
+  if (!state || !$('#dialog').open) return;
+  const run = Symbol();
+  state.run = run;
+  const active = ()=>pdfImport===state&&state.run===run&&$('#dialog').open;
+  if (!/\.pdf$/i.test(file.name) && file.type!=='application/pdf') { $('#form-error').textContent='Selecciona un archivo PDF.'; return; }
+  $('#form-error').textContent='';
+  $('#pdf-progress').textContent='Abriendo el PDF…';
+  try {
+    const pages = await readSchedulePdf(file,(count,total)=>{if(active()) $('#pdf-progress').textContent=`Leyendo página ${count} de ${total}…`;});
+    if (!active()) return;
+    if (state.revision!==db.version || state.school!==school) throw new Error('El plantel o el borrador cambió durante la lectura. Abre el importador de nuevo.');
+    if (!pages.some(page=>!page.warning)) throw new Error(pages[0]?.warning ?? 'El PDF está vacío.');
+    state.pages=pages;
+    state.entries=pages.flatMap(page=>page.sessions ?? []);
+    drawPdfPreview(state);
+  } catch(error) { if(active()) { $('#pdf-progress').textContent=''; $('#form-error').textContent=error.message; } }
+}
+
+function drawPdfPreview(state) {
+  const valid = state.pages.filter(page=>!page.warning);
+  const warnings = state.pages.filter(page=>page.warning);
+  const availableTurns = schoolTurns();
+  const preferredTurn = availableTurns.find(turn=>valid.every(page=>page.days.every(day=>turn.days.includes(day))&&page.rows.filter(row=>!row.break).every(row=>turn.rows.some(slot=>!slot.break&&slot.start===row.start&&slot.end===row.end))));
+  const teachers = new Set(valid.map(page=>pdfKey(page.teacher)));
+  const counts = `<div class="pdf-summary"><span><strong>${teachers.size}</strong> docentes detectados</span><span><strong>${state.entries.length}</strong> sesiones</span><span><strong>${warnings.length}</strong> páginas sin leer</span></div>`;
+  const tableRows = state.entries.map((row,i)=>`<tr><td><input type="checkbox" name="include-${i}" checked aria-label="Incluir sesión ${i+1}"></td><td>${row.page}</td><td><input name="teacher-${i}" value="${esc(row.teacher)}" aria-label="Docente de sesión ${i+1}"></td><td>${DAYS[row.day]}<br><small>${row.start}–${row.end}</small></td><td><input name="group-${i}" value="${esc(row.group)}" placeholder="Revisar grupo" aria-label="Grupo de sesión ${i+1}"></td><td><input name="subject-${i}" value="${esc(row.subject)}" placeholder="Por confirmar" aria-label="Materia de sesión ${i+1}">${row.group?'':`<small class="pdf-source">Lectura: ${esc(row.original)}</small>`}</td></tr>`).join('');
+  const grid = state.entries.length?`<div class="pdf-preview-grid" tabindex="0" aria-label="Sesiones detectadas"><table class="data-table"><thead><tr><th>Incluir</th><th>Pág.</th><th>Docente</th><th>Día y hora</th><th>Grupo</th><th>Materia</th></tr></thead><tbody>${tableRows}</tbody></table></div>`:'<p class="notice">Se detectaron docentes sin clases legibles en la cuadrícula. Puedes registrar solo sus nombres.</p>';
+  const warn = warnings.length?`<div class="notice"><details><summary>Revisar páginas sin leer</summary><ul>${warnings.map(item=>`<li>Página ${item.number} · ${esc(item.warning)}</li>`).join('')}</ul></details><label class="inline"><input type="checkbox" name="accept-unread" required> Continuar con las páginas reconocidas</label></div>`:'';
+  const includeEmpty = valid.some(page=>!page.sessions.length)?'<label class="inline"><input type="checkbox" name="include-empty" checked> Registrar también docentes sin sesiones reconocidas</label>':'';
+  const body = `${counts}${warn}${fields(select('Turno de destino','pdf-turn',[{id:'new',name:'Crear turno con las horas del PDF'},...availableTurns],preferredTurn?.id??'new')+input('Nombre del nuevo turno','pdf-turn-name','Turno importado','text','maxlength="80"'))}<p class="hint small-text">Edita las celdas de la vista previa. Una materia vacía se guarda como «Materia por confirmar». Las sesiones se agregan al borrador del plantel.</p>${grid}${includeEmpty}<div class="actions hint">${btn('Verificar conflictos','pdf-validate',{class:'small'})}</div><p id="pdf-check" class="hint" role="status"></p>`;
+  modal('Revisar horarios detectados',body,form=>applyPdfImport(state,form),'Importar al borrador');
+  $('[name=pdf-turn-name]').disabled = Boolean(preferredTurn);
+}
+
+function checkedPdfPlan(state,form) {
+  if (!state || state.revision!==db.version || state.school!==school) throw new Error('El plantel o el borrador cambió. Vuelve a abrir el importador.');
+  if (state.pages.some(page=>page.warning) && !form.has('accept-unread')) throw new Error('Revisa las páginas sin leer y confirma si deseas continuar.');
+  const entries = state.entries.flatMap((row,i)=>form.has(`include-${i}`)?[{...row,teacher:String(form.get(`teacher-${i}`)).trim(),group:String(form.get(`group-${i}`)).trim(),subject:String(form.get(`subject-${i}`)).trim()}]:[]);
+  if (!entries.length && !form.has('include-empty')) throw new Error('Selecciona al menos una sesión o el registro de docentes sin sesiones.');
+  const plan = planPdfImport(db,entries,state.pages.filter(page=>!page.warning),{school:state.school,turn:form.get('pdf-turn')==='new'?'':form.get('pdf-turn'),turnName:String(form.get('pdf-turn-name')??'').trim(),includeEmpty:form.has('include-empty')},uid);
+  if (plan.errors.length) throw new Error(plan.errors.join('\n'));
+  return plan;
+}
+
+function applyPdfImport(state,form) {
+  const plan = checkedPdfPlan(state,form);
+  const count = plan.counts;
+  db = plan.next;
+  turn = plan.turn.id; version = 'draft'; page = 'horario'; view = 'school'; item = '';
+  changed(`Importó horarios PDF · ${count.sessions} sesiones · ${count.teachers} docentes nuevos`);
+  notify(`Importación revisada: ${count.sessions} sesiones nuevas, ${count.duplicates} repetidas y ${count.teachers} docentes nuevos.`);
 }
 
 const fields = html => `<div class="fields">${html}</div>`;
@@ -590,22 +871,75 @@ function attachTeacher() {
   });
 }
 
+const availabilityStates = {
+  yes: {label:'Disponible', symbol:'✓'},
+  no: {label:'No disponible', symbol:'×'},
+  partial: {label:'Disponibilidad parcial', symbol:'?'},
+  prefer: {label:'Preferido', symbol:'★'}
+};
+const availableForClass = state => state === 'yes' || state === 'prefer';
 let availabilityDraft;
+
+function availabilityMatrix(turn, data) {
+  if (!turn) return empty('Configura un turno para mostrar la disponibilidad semanal.');
+  const modules = turn.rows.filter(row=>!row.break);
+  const stateAt = (day, row) => {
+    const state = data.availability[`${turn.id}|${day}|${row.id}`];
+    return Object.hasOwn(availabilityStates,state) ? state : 'yes';
+  };
+  const heads = turn.days.map(day=>{
+    const states = modules.map(row=>stateAt(day,row));
+    const count = states.filter(availableForClass).length;
+    const partial = states.filter(state=>state==='partial').length;
+    const symbol = count===modules.length?'✓':(count||partial)?'−':'+';
+    return `<th scope="col"><button class="availability-day" type="button" data-action="availability-day" data-id="${day}" data-grid-key="day-${day}" aria-label="${DAYS[day]}, ${count} módulos disponibles de ${modules.length}${partial?`, ${partial} parciales`:''}. Aplicar estado al día"><span class="availability-day-icon" aria-hidden="true">${symbol}</span><span>${DAYS[day]}<small>${count} de ${modules.length}${partial?` · ${partial} ${partial===1?'parcial':'parciales'}`:''}</small></span></button></th>`;
+  }).join('');
+  const rows = turn.rows.map(row=>{
+    const time = `${row.start}–${row.end}`;
+    const heading = `<th scope="row">${esc(row.name)}<small>${time}</small></th>`;
+    if (row.break) {
+      const minutes = value=>{const [hours,minutes]=value.split(':').map(Number);return hours*60+minutes;};
+      return `<tr class="availability-break">${heading}<td colspan="${turn.days.length}">Receso · ${minutes(row.end)-minutes(row.start)} min</td></tr>`;
+    }
+    return `<tr>${heading}${turn.days.map(day=>{
+      const key = `${turn.id}|${day}|${row.id}`;
+      const state = stateAt(day,row);
+      const indicator = availabilityStates[state] ?? availabilityStates.yes;
+      return `<td class="availability-${state}"><button class="availability-cell" type="button" data-action="availability-cell" data-id="${esc(key)}" data-grid-key="${esc(key)}" aria-label="${DAYS[day]}, ${esc(row.name)}, ${time}. ${indicator.label}. Cambiar estado" title="${indicator.label}"><span aria-hidden="true">${indicator.symbol}</span></button></td>`;
+    }).join('')}</tr>`;
+  }).join('');
+  return `<table class="availability-matrix"><thead><tr><th scope="col">Módulo</th>${heads}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function updateAvailability(key, wholeDay = false) {
+  const turn = get('turns',$('#fields').dataset.turn);
+  const editMode = $('[name=availability-mode]').value;
+  const keys = wholeDay ? turn.rows.filter(row=>!row.break).map(row=>`${turn.id}|${key}|${row.id}`) : [key];
+  const current = item => availabilityDraft.availability[item] ?? 'yes';
+  const cycle = {yes:'no',no:'partial',partial:'yes',prefer:'no'};
+  const value = editMode !== 'cycle' ? editMode : wholeDay ? (keys.every(item=>availableForClass(current(item)))?'no':'yes') : cycle[current(key)] ?? 'yes';
+  keys.forEach(item=>{availabilityDraft.availability[item]=value;});
+  const region = $('#availability-grid');
+  region.innerHTML = availabilityMatrix(turn,availabilityDraft);
+  const focusKey = wholeDay ? `day-${key}` : key;
+  Array.from(region.querySelectorAll('[data-grid-key]')).find(node=>node.dataset.gridKey===focusKey)?.focus({preventScroll:true});
+  $('#availability-feedback').textContent = `${wholeDay?DAYS[Number(key)]+': ':''}${availabilityStates[value].label}`;
+}
+
 function availability(id, choose) {
   const teacher = get('teachers',id);
   const turns = schoolTurns();
   const selected = turns.find(entry=>entry.id===choose) ?? turns[0];
   const data = availabilityDraft ??= copy(teacher);
-  const choices = [{id:'yes',name:'Disponible'},{id:'prefer',name:'Preferido'},{id:'no',name:'No disponible'}];
   const dayOptions = selected?.days.map(day=>({id:day,name:DAYS[day]})) ?? [];
-  const matrix = selected ? `<div class="schedule-wrap"><table class="schedule availability"><thead><tr><th>Módulo</th>${dayOptions.map(day=>`<th>${day.name}</th>`).join('')}</tr></thead><tbody>${selected.rows.filter(row=>!row.break).map(row=>`<tr><th>${esc(row.name)}<br><small>${row.start}–${row.end}</small></th>${dayOptions.map(day=>{
-    const field = `${selected.id}|${day.id}|${row.id}`;
-    const value = data.availability[field] ?? 'yes';
-    return `<td><select aria-label="${day.name} · ${esc(row.name)}" data-availability="${esc(field)}" data-value="${value}">${options(choices,value)}</select></td>`;
-  }).join('')}</tr>`).join('')}</tbody></table></div>` : empty('Configura un turno para mostrar la disponibilidad semanal.');
+  const previousMode = $('#fields').dataset.teacher===id ? $('[name=availability-mode]')?.value : 'cycle';
+  const modes = [{id:'cycle',name:'Alternar estado'},...Object.entries(availabilityStates).map(([id,state])=>({id,name:state.label}))];
+  const legend = Object.entries(availabilityStates).map(([state,info])=>`<span><b class="availability-${state}" aria-hidden="true">${info.symbol}</b>${info.label}</span>`).join('');
+  const matrix = `<div class="availability-scroll" id="availability-grid" tabindex="0" aria-label="Cuadrícula de disponibilidad semanal">${availabilityMatrix(selected,data)}</div>${selected?`<div class="availability-legend">${legend}</div><p class="small-text muted">El generador usa los módulos disponibles y preferidos. Los parciales requieren revisión.</p>`:''}<p id="availability-feedback" class="visually-hidden" role="status"></p>`;
   const row = (block,i) => `<div class="edit-row"><select data-commit-index="${i}" data-field="day" aria-label="Día del compromiso">${options(DAYS.map((name,id)=>({id,name})),block.day)}</select><input required aria-label="Inicio del compromiso" type="time" data-commit-index="${i}" data-field="start" value="${esc(block.start)}"><input required aria-label="Fin del compromiso" type="time" data-commit-index="${i}" data-field="end" value="${esc(block.end)}">${btn('Quitar','remove-commit',{id:i,class:'small'})}</div>`;
-  const tools = selected ? `<div class="fields">${select('Turno del plantel','availability-turn',turns,selected.id)}<div class="wide inline">${select('Copiar desde','from-day',dayOptions)}${select('Copiar hacia','to-day',dayOptions,dayOptions[1]?.id)}${btn('Copiar día','copy-day',{id:`${id}|${selected.id}`,class:'small'})}</div></div>` : '';
-  modal(`Disponibilidad · ${teacher.name}`,`${tools}${matrix}<div class="edit-rows"><h3>Compromisos en otros planteles</h3>${data.commitments.map(row).join('')}<div>${btn('Agregar compromiso','add-commit',{id:`${id}|${selected?.id??''}`,class:'small'})}</div></div>`,()=>{
+  const tools = selected ? `<div class="fields">${select('Turno del plantel','availability-turn',turns,selected.id)}${select('Al tocar un módulo','availability-mode',modes,previousMode)}</div><p class="hint small-text">Toca una celda para cambiar su estado o el encabezado para aplicar el cambio a todo el día.</p>` : '';
+  const copyTools = selected && dayOptions.length>1 ? `<details class="availability-copy"><summary>Copiar disponibilidad de un día a otro</summary><div class="inline">${select('Copiar desde','from-day',dayOptions)}${select('Copiar hacia','to-day',dayOptions,dayOptions[1].id)}${btn('Copiar día','copy-day',{id:`${id}|${selected.id}`,class:'small'})}</div></details>` : '';
+  modal(`Disponibilidad · ${teacher.name}`,`${tools}${matrix}${copyTools}<div class="edit-rows"><h3>Compromisos en otros planteles</h3>${data.commitments.map(row).join('')}<div>${btn('Agregar compromiso','add-commit',{id:`${id}|${selected?.id??''}`,class:'small'})}</div></div>`,()=>{
     if (data.commitments.some(block=>!block.start||!block.end||block.start>=block.end)) throw new Error('Revisa las horas de inicio y fin de los compromisos.');
     teacher.availability = data.availability;
     teacher.commitments = data.commitments;
@@ -688,7 +1022,7 @@ function duplicate() {
 function pickPage(value) { page=value; move=undefined; render(); }
 
 document.querySelectorAll('[data-icon]').forEach(node=>node.insertAdjacentHTML('afterbegin',icon(node.dataset.icon)));
-$('#dialog').addEventListener('close',()=>{editor=undefined;availabilityDraft=undefined;});
+$('#dialog').addEventListener('close',()=>{editor=undefined;availabilityDraft=undefined;pdfImport=undefined;});
 $('#form').addEventListener('submit',event=>{
   event.preventDefault();
   try {
@@ -700,7 +1034,9 @@ $('#form').addEventListener('submit',event=>{
 
 document.addEventListener('change',({target})=>{
   const value=target.value;
-  if (target.dataset.availability && availabilityDraft) { availabilityDraft.availability[target.dataset.availability]=value; target.dataset.value=value; return; }
+  if (target.id==='schedule-pdf') { void loadPdf(target.files[0]); return; }
+  if (target.name==='pdf-turn') { $('[name=pdf-turn-name]').disabled=value!=='new'; }
+  if ($('#pdf-check') && target.closest('#fields')) { $('#pdf-check').textContent=''; $('#form-error').textContent=''; }
   if (target.dataset.commitIndex!==undefined && availabilityDraft) {
     availabilityDraft.commitments[Number(target.dataset.commitIndex)][target.dataset.field]=target.dataset.field==='day'?Number(value):value;
     return;
@@ -730,11 +1066,22 @@ document.addEventListener('click',event=>{
     undo:()=>{future.push(copy(db.sessions));result=undefined;setSessions(history.pop(),'Deshizo un cambio del horario',false);},
     redo:()=>{history.push(copy(db.sessions));result=undefined;setSessions(future.pop(),'Rehizo un cambio del horario',false);},
     'attach-teacher':attachTeacher,
+    'pdf-import':openPdfImport,
+    'pdf-validate':()=>{
+      const check = $('#pdf-check');
+      try {
+        const {counts}=checkedPdfPlan(pdfImport,new FormData($('#form')));
+        $('#form-error').textContent='';
+        check.textContent=`${counts.sessions} sesiones nuevas, ${counts.duplicates} repetidas y ${counts.unconfirmed} con materia por confirmar. Sin cruces detectados.`;
+      } catch(error) { check.textContent=''; $('#form-error').textContent=error.message; }
+    },
     availability:()=>{availabilityDraft=undefined;availability(id);},
+    'availability-day':()=>updateAvailability(id,true),
+    'availability-cell':()=>updateAvailability(id),
     'copy-day':()=>{
       const [teacher,targetTurn]=id.split('|');
       const form=new FormData($('#form')), from=Number(form.get('from-day')), to=Number(form.get('to-day'));
-      for(const row of get('turns',targetTurn).rows) availabilityDraft.availability[`${targetTurn}|${to}|${row.id}`]=availabilityDraft.availability[`${targetTurn}|${from}|${row.id}`]??'yes';
+      for(const row of get('turns',targetTurn).rows.filter(row=>!row.break)) availabilityDraft.availability[`${targetTurn}|${to}|${row.id}`]=availabilityDraft.availability[`${targetTurn}|${from}|${row.id}`]??'yes';
       availability(teacher,targetTurn);
     },
     'add-commit':()=>{availabilityDraft.commitments.push({day:0,start:'07:00',end:'07:50'});availability(...id.split('|'));},
