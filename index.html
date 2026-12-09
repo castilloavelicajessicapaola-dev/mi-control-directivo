@@ -63,6 +63,7 @@ dialog:has(.availability-matrix){width:min(900px,calc(100% - 22px))}
 function createModel(data) {
   const index = key => Object.fromEntries(data[key].map(row => [row.id, row]));
   const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, errors: [], invalidLoads: [], invalidTurns: new Set() };
+  model.tripleExceptions = data.tripleExceptions ?? [];
   const minutes = value => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
   for (const turn of data.turns) {
     const rows = turn.rows.map(row => ({ ...row, start: minutes(row.start), end: minutes(row.end) }));
@@ -153,7 +154,12 @@ function conflict(model, candidate, sessions) {
   for (const [i, row] of rows.entries()) {
     if (i && rows[i - 1].end !== row.start) run = 0;
     run = row.break || !slots.has(row.id) ? 0 : run + 1;
-    if (run === 3) return 'El mismo docente y grupo ocuparían tres módulos consecutivos.';
+    if (run === 3) {
+      const block = rows.slice(i-2,i+1);
+      const approved = model.tripleExceptions.some(allow=>allow.school===candidate.school&&allow.turn===candidate.turn&&allow.teacher===candidate.teacher&&allow.group===candidate.group&&allow.day===candidate.day&&allow.start===block[0].start&&allow.end===row.end&&block.every((slot,j)=>slot.id===allow.slots[j]));
+      if (!approved) return 'El mismo docente y grupo ocuparían tres módulos consecutivos.';
+    }
+    if (run > 3) return 'El mismo docente y grupo ocuparían más de tres módulos consecutivos.';
   }
   return '';
 }
@@ -385,9 +391,11 @@ function pdfTurnTemplate(pages) {
 
 function planPdfImport(data, entries, pages, target, makeId) {
   const next = structuredClone(data);
+  next.tripleExceptions ??= [];
   const lookup = (collection,key,value,norm=pdfKey) => next[collection].filter(row=>norm(row[key])===norm(value));
   const errors = [];
   const issues = [];
+  const applied = [];
   const counts = {teachers:0,groups:0,subjects:0,sessions:0,duplicates:0,unconfirmed:0};
   const turn = next.turns.find(row=>row.id===target.turn&&row.school===target.school) ?? (target.turn ? null : {id:makeId(),school:target.school,name:target.turnName,...pdfTurnTemplate(pages)});
   if (!turn || !next.schools.some(row=>row.id===target.school)) throw new Error('Selecciona un plantel y turno válidos.');
@@ -472,8 +480,28 @@ function planPdfImport(data, entries, pages, target, makeId) {
         }
       }
       const rows = [entry.source,...related.map(row=>sources.get(row.id) ?? {teacher:model.teachers[row.teacher]?.name,group:model.groups[row.group]?.name,day:row.day,start:model.turns[row.turn]?.rows[row.row]?.start,existing:true})];
-      issues.push({message:problem,rows});
-      continue;
+      let exception;
+      if (problem==='El mismo docente y grupo ocuparían tres módulos consecutivos.' && related.length) {
+        const slotIds = new Set([candidate,...related].flatMap(row=>row.slots));
+        const slots = model.turns[turn.id].rows.filter(row=>slotIds.has(row.id));
+        if (slots.length===3 && slots.every((slot,i)=>!slot.break&&(!i||slots[i-1].end===slot.start))) {
+          const rule = {school:target.school,turn:turn.id,teacher:candidate.teacher,group:candidate.group,day:candidate.day,slots:slots.map(row=>row.id),start:slots[0].start,end:slots[2].end};
+          const signature = JSON.stringify([target.school,target.turn||pdfKey(target.turnName),pdfKey(entry.source.teacher),groupKey(entry.source.group),rule.day,rule.start,rule.end,...slots.map(row=>row.start)]);
+          exception = {signature,rule,label:`${entry.source.teacher} · ${entry.source.group} · ${DAYS[rule.day]} ${clock(rule.start)}–${clock(rule.end)}`};
+        }
+      }
+      if (!exception || !target.approved?.has(exception.signature)) {
+        issues.push({message:problem,rows,exception});
+        continue;
+      }
+      next.tripleExceptions.push(exception.rule);
+      const remaining = conflict(model,candidate,next.sessions);
+      if (remaining) {
+        next.tripleExceptions.pop();
+        issues.push({message:remaining,rows});
+        continue;
+      }
+      applied.push(exception);
     }
     next.sessions.push(candidate);
     counts.sessions++;
@@ -483,7 +511,7 @@ function planPdfImport(data, entries, pages, target, makeId) {
     const row=issue.rows[0];
     return `Página ${row.page} · ${row.teacher || 'Docente pendiente'} · ${DAYS[row.day]} ${row.start}: ${issue.message}`;
   }));
-  return {next,turn,errors,catalogErrors,issues,counts};
+  return {next,turn,errors,catalogErrors,issues,counts,applied};
 }
 </script><script>const portableWorker = URL.createObjectURL(new Blob([document.getElementById('worker-source').textContent], {type:'text/javascript'}));
 'use strict';
@@ -526,7 +554,7 @@ function baseRows(shift = 0) {
 }
 
 function fresh(demo = false) {
-  const emptyData = { schools: [], turns: [], rooms: [], subjects: [], groups: [], teachers: [], loads: [], sessions: [], versions: [], log: [], version: 0 };
+  const emptyData = { schools: [], turns: [], rooms: [], subjects: [], groups: [], teachers: [], loads: [], sessions: [], versions: [], tripleExceptions: [], log: [], version: 0 };
   if (!demo) return emptyData;
   const schools = [{ id:'norte', name:'Secundaria Horizonte', cycle:'2026–2027', color:'#08796e' }, { id:'sur', name:'Secundaria Mirador', cycle:'2026–2027', color:'#6355a8' }];
   const turns = [{ id:'tm', school:'norte', name:'Matutino', days:[0,1,2,3,4], rows:baseRows() }, { id:'tv', school:'norte', name:'Vespertino', days:[0,1,2,3,4], rows:baseRows(420) }, { id:'ts', school:'sur', name:'Matutino', days:[0,1,2,3,4], rows:baseRows(15) }];
@@ -756,7 +784,7 @@ function modal(title, body, saveHandler, label = 'Guardar') {
 let pdfImport;
 function openPdfImport() {
   if (!school || worker) return;
-  pdfImport = {school,revision:db.version,pages:[],entries:[]};
+  pdfImport = {school,revision:db.version,pages:[],entries:[],approved:new Set()};
   modal('Importar horarios desde PDF',`<p class="hint">Selecciona un PDF con texto de los horarios por docente. La vista previa conserva los días y horas y te permite revisar los nombres y grupos.</p><p class="hint">Plantel de destino <strong>${esc(get('schools',school).name)}</strong></p><label class="field pdf-upload">Archivo PDF<input type="file" id="schedule-pdf" accept="application/pdf,.pdf"></label><p id="pdf-progress" class="hint" role="status">Se requiere internet para cargar el lector. El archivo se lee en este navegador.</p>`);
 }
 
@@ -802,23 +830,24 @@ function checkedPdfPlan(state,form) {
   if (state.pages.some(page=>page.warning) && !form.has('accept-unread')) throw new Error('Revisa las páginas sin leer y confirma si deseas continuar.');
   const entries = state.entries.flatMap((row,i)=>form.has(`include-${i}`)?[{...row,index:i,teacher:String(form.get(`teacher-${i}`)).trim(),group:String(form.get(`group-${i}`)).trim(),subject:String(form.get(`subject-${i}`)).trim()}]:[]);
   if (!entries.length && !form.has('include-empty')) throw new Error('Selecciona al menos una sesión o el registro de docentes sin sesiones.');
-  const plan = planPdfImport(db,entries,state.pages.filter(page=>!page.warning),{school:state.school,turn:form.get('pdf-turn')==='new'?'':form.get('pdf-turn'),turnName:String(form.get('pdf-turn-name')??'').trim(),includeEmpty:form.has('include-empty')},uid);
+  const plan = planPdfImport(db,entries,state.pages.filter(page=>!page.warning),{school:state.school,turn:form.get('pdf-turn')==='new'?'':form.get('pdf-turn'),turnName:String(form.get('pdf-turn-name')??'').trim(),includeEmpty:form.has('include-empty'),approved:state.approved},uid);
   return plan;
 }
 
 function showPdfCheck(plan) {
   const check=$('#pdf-check');
-  const {counts,issues,catalogErrors}=plan;
+  const {counts,issues,catalogErrors,applied}=plan;
+  const approvals = applied.length ? `<div class="notice"><strong>Excepciones listas para guardar con la importación</strong><ul>${applied.map(item=>`<li>${esc(item.label)} ${btn('Quitar autorización','pdf-revoke-triple',{id:item.signature,class:'small'})}</li>`).join('')}</ul></div>` : '';
   if (!plan.errors.length) {
-    check.innerHTML = `<p>${counts.sessions} sesiones nuevas, ${counts.duplicates} repetidas y ${counts.unconfirmed} con materia por confirmar. Sin cruces detectados.</p>`;
+    check.innerHTML = `<p>${counts.sessions} sesiones nuevas, ${counts.duplicates} repetidas y ${counts.unconfirmed} con materia por confirmar. Sin cruces detectados.</p>${approvals}`;
     return;
   }
   const cards = issues.map(issue=>`<section class="pdf-issue"><strong>${esc(issue.message)}</strong><ul>${issue.rows.map(row=>{
     const label = `${row.existing?'Borrador actual':`Página ${row.page}`} · ${row.teacher || 'Docente pendiente'} · ${row.group || 'Grupo pendiente'} · ${DAYS[row.day]} ${row.start ?? ''}`;
     return `<li><span>${esc(label)}</span>${row.existing?'':`<div class="actions">${btn('Ver fila','pdf-show-row',{id:row.index,class:'small'})}${btn('Omitir fila','pdf-omit-row',{id:row.index,class:'small'})}</div>`}</li>`;
-  }).join('')}</ul></section>`).join('');
+  }).join('')}</ul>${issue.exception?btn('Autorizar solo este bloque','pdf-approve-triple',{id:issue.exception.signature,class:'small'}):''}</section>`).join('');
   const catalog = catalogErrors.length?`<details ${issues.length?'':'open'}><summary>Revisar carga y módulos del plantel (${catalogErrors.length})</summary><ul>${catalogErrors.map(error=>`<li>${esc(error)}</li>`).join('')}</ul></details>`:'';
-  check.innerHTML = `<p>Revisa las sesiones indicadas. Si omites una fila, el importador vuelve a verificar el resto. Puedes incluirla otra vez en la tabla.</p>${cards}${catalog}`;
+  check.innerHTML = `<p>Revisa las sesiones indicadas. Si omites una fila, el importador vuelve a verificar el resto. Puedes incluirla otra vez en la tabla.</p>${cards}${approvals}${catalog}`;
 }
 
 function verifyPdfPreview() {
@@ -839,7 +868,8 @@ function applyPdfImport(state,form) {
   const count = plan.counts;
   db = plan.next;
   turn = plan.turn.id; version = 'draft'; page = 'horario'; view = 'school'; item = '';
-  changed(`Importó horarios PDF · ${count.sessions} sesiones · ${count.teachers} docentes nuevos`);
+  const exceptions = plan.applied.length ? ` · Autorizó bloque de tres: ${plan.applied.map(item=>item.label).join(' / ')}` : '';
+  changed(`Importó horarios PDF · ${count.sessions} sesiones · ${count.teachers} docentes nuevos${exceptions}`);
   notify(`Importación revisada: ${count.sessions} sesiones nuevas, ${count.duplicates} repetidas y ${count.teachers} docentes nuevos.`);
 }
 
@@ -1083,7 +1113,7 @@ function publish() {
   const details = previous ? `<p class="hint">${changes.length} sesiones agregadas o modificadas y ${removed.length} retiradas desde ${esc(previous.label)}.</p>${changes.length||removed.length?`<details><summary>Ver cambios</summary><ul>${changes.map(row=>`<li>${esc(labeledChange(row))}</li>`).join('')}${removed.map(row=>`<li>Retirada · ${esc(labeledChange(row))}</li>`).join('')}</ul></details>`:''}` : `<p class="hint">Se publicarán ${scheduled.length} sesiones del plantel en este navegador.</p>`;
   modal('Publicar horario',`${details}${fields(input('Fecha de vigencia','date',new Date().toLocaleDateString('sv-SE'),'date'))}`,form=>{
     const count = db.versions.filter(row=>row.school===school).length + 1;
-    const data = Object.fromEntries(['schools','turns','rooms','subjects','groups','teachers','loads'].map(name=>[name,copy(db[name])]));
+    const data = Object.fromEntries(['schools','turns','rooms','subjects','groups','teachers','loads','tripleExceptions'].map(name=>[name,copy(db[name])]));
     const snap = {id:uid(),school,date:form.get('date'),label:`Versión ${count}`,sessions:copy(scheduled),data};
     db.versions.unshift(snap);
     save(`Publicó ${snap.label} · ${get('schools',school).name}`);
@@ -1156,6 +1186,8 @@ document.addEventListener('click',event=>{
     'remove-demo-teachers':removeDemoTeachers,
     'pdf-import':openPdfImport,
     'pdf-validate':verifyPdfPreview,
+    'pdf-approve-triple':()=>{pdfImport.approved.add(id);verifyPdfPreview();$('#pdf-check').focus({preventScroll:true});},
+    'pdf-revoke-triple':()=>{pdfImport.approved.delete(id);verifyPdfPreview();$('#pdf-check').focus({preventScroll:true});},
     'pdf-show-row':()=>{
       const row=$(`[name="include-${Number(id)}"]`);
       row.closest('tr').scrollIntoView({block:'nearest'});
