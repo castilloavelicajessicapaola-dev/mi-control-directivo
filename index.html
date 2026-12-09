@@ -82,8 +82,15 @@ function technologyPriority(school,teacherId) {
   return [1,2].includes(entry?.level)?entry.level:0;
 }
 
-function hasLowerDoublePriority(contract) {
-  return Number(contract?.contracted)>33;
+const DOUBLE_PRIORITIES = [
+  {id:'auto',name:'Automática según contrato'},
+  {id:'none',name:'Sin preferencia'},
+  {id:'required',name:'Dobles obligatorios'}
+];
+
+function doublePriority(contract) {
+  if (contract?.doublePriority==='required') return 'required';
+  return contract?.doublePriority==='none'||contract?.contracted>30 ? 'none' : 'preferred';
 }
 
 function loadBlocks(load) {
@@ -91,9 +98,19 @@ function loadBlocks(load) {
   return [1,2].includes(load.block)&&Number.isInteger(load.count)&&load.count>0&&load.count%load.block===0 ? Array(load.count/load.block).fill(load.block) : [];
 }
 
-function createModel(data) {
+function doubleTarget(load, contract, blocks=loadBlocks(load)) {
+  const mode=doublePriority(contract), configured=blocks.filter(size=>size===2).length;
+  return mode==='required' && load.count>=2 ? {required:configured||1,preferred:0} :
+    {required:0,preferred:mode==='preferred' ? configured : 0};
+}
+
+function savedBlockPlans(sessions) {
+  return new Map(sessions.filter(row=>row.blockPlan).map(row=>[row.load,row.blockPlan]));
+}
+
+function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
   const index = key => Object.fromEntries(data[key].map(row => [row.id, row]));
-  const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, errors: [], invalidLoads: [], invalidTurns: new Set() };
+  const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, doubleTargets:new Map(), errors: [], invalidLoads: [], invalidTurns: new Set() };
   model.tripleExceptions = data.tripleExceptions ?? [];
   const minutes = value => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
   for (const turn of data.turns) {
@@ -123,12 +140,18 @@ function createModel(data) {
     }
     const quota = teacher.contracts[school.id];
     const label = `${teacher.name} · ${subject.name} · ${group.name}`;
-    const blocks = loadBlocks(load);
-    if (!quota || quota.teaching + quota.reserved > quota.contracted || !blocks.length) {
+    const configured = loadBlocks(load);
+    const plan=plans.get(load.id);
+    const validPlan=plan?.configured===configured.join() && Array.isArray(plan.blocks) &&
+      plan.blocks.every(size=>[1,2].includes(size)) && plan.blocks.reduce((sum,size)=>sum+size,0)===load.count;
+    const blocks=validPlan ? plan.blocks : configured;
+    if (!quota || quota.teaching + quota.reserved > quota.contracted || !configured.length) {
       model.errors.push(`${label}: revisa las horas contratadas y que la distribución sume los módulos semanales.`);
       model.invalidLoads.push(description);
       continue;
     }
+    const target=doubleTarget(load,quota,configured);
+    model.doubleTargets.set(load.id,{...target,label});
     const key = `${load.teacher}|${school.id}`;
     const entry = quotas.get(key) ?? { name: `${teacher.name} · ${school.name}`, count: 0, max: quota.teaching };
     entry.count += load.count;
@@ -152,9 +175,9 @@ function createModel(data) {
     }
     for (const [ordinal,size] of blocks.entries()) {
       const id = `${load.id}:${ordinal}`;
-      const lowerDoublePriority=size===2&&hasLowerDoublePriority(quota);
-      const roomPriority=!lowerDoublePriority&&tech?.uses&&load.room===tech.room ? technologyPriority(school,load.teacher) : 0;
-      model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain:domains.get(size), size,roomPriority,lowerDoublePriority };
+       const requiredDouble=size===2&&ordinal<target.required;
+       const roomPriority=tech?.uses&&load.room===tech.room ? technologyPriority(school,load.teacher) : 0;
+       model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain:domains.get(size), size,roomPriority,requiredDouble,blockPlan:validPlan ? plan : undefined };
     }
     for (const [size,domain] of domains) {
       const capacity = turn.days.reduce((sum, day) => {
@@ -176,9 +199,14 @@ function createModel(data) {
   return model;
 }
 
+function scheduledSlot(task,slot) {
+  return {...slot,id:task.id,load:task.load,school:task.school,cycle:task.cycle,turn:task.turn,teacher:task.teacher,group:task.group,subject:task.subject,room:task.room,
+    ...(task.blockPlan ? {blockPlan:task.blockPlan} : {})};
+}
+
 function placement(task, day, row) {
   const slot = task?.domain.find(candidate => candidate.day === day && candidate.row === row);
-  return slot && { ...slot, id: task.id, load: task.load, school: task.school, cycle: task.cycle, turn: task.turn, teacher: task.teacher, group: task.group, subject: task.subject, room: task.room };
+  return slot && scheduledSlot(task,slot);
 }
 
 function conflict(model, candidate, sessions) {
@@ -224,25 +252,89 @@ function review(model, sessions) {
   return { valid, errors };
 }
 
+function requiredDoubleIssues(model,sessions) {
+  const scheduled=new Map();
+  for (const row of sessions) if (row.slots.length===2) scheduled.set(row.load,(scheduled.get(row.load)??0)+1);
+  return [...model.doubleTargets].flatMap(([id,{required,label}])=>{
+    const pending=required-(scheduled.get(id)??0);
+    return pending>0 ? [`${label}: ${pending} ${pending===1?'bloque doble obligatorio pendiente':'bloques dobles obligatorios pendientes'}.`] : [];
+  });
+}
+
 function solve(data, previous = [], options = {}) {
-  const model = createModel(data);
+  const original=createModel({...data,sessions:previous});
+  const locked=new Set(previous.filter(row=>row.locked).map(row=>row.load));
+  const preferred=new Map(), plans=new Map();
+  for (const load of data.loads) {
+    const target=original.doubleTargets.get(load.id);
+    if (!target) continue;
+    const configured=loadBlocks(load).join();
+    if (locked.has(load.id)) {
+      const tasks=Object.values(original.tasks).filter(task=>task.load===load.id);
+      plans.set(load.id,{configured,blocks:tasks.map(task=>task.size)});
+      continue;
+    }
+    const pairs=target.required||target.preferred;
+    plans.set(load.id,{configured,blocks:[...Array(pairs).fill(2),...Array(load.count-2*pairs).fill(1)]});
+    if (target.preferred) preferred.set(load.id,pairs);
+  }
+  const variants=preferred.size ? 3 : 1;
+  const budget=Math.max(1,Math.floor((options.ms??2000)/variants));
+  let best, bestScore;
+  for (let attempt=0;attempt<variants;attempt++) {
+    const model=createModel(data,plans);
+    const candidate=solveBlocks(model,previous,{...options,ms:budget});
+    const missing=requiredDoubleIssues(model,candidate.sessions);
+    if (missing.length) {
+      candidate.pending=[...new Set([...missing,...candidate.pending])];
+      if (candidate.status==='complete') candidate.status='inviable';
+    }
+    const counts=scheduleScore(model,candidate.sessions);
+    const difference=bestScore && counts.findIndex((value,i)=>value!==bestScore[i]);
+    if (!best || (difference>=0 && counts[difference]>bestScore[difference])) {
+      best=candidate;
+      bestScore=counts;
+    }
+    if (candidate.status==='complete' || attempt===variants-1) break;
+    const pending=new Set(candidate.pendingLoads);
+    for (const [id,pairs] of preferred) {
+      if (attempt===0 && !pending.has(id)) continue;
+      const plan=plans.get(id);
+      const keep=attempt===0 ? Math.min(pairs,candidate.sessions.filter(row=>row.load===id&&row.slots.length===2).length) : 0;
+      const count=original.loads[id].count;
+      plans.set(id,{...plan,blocks:[...Array(keep).fill(2),...Array(count-2*keep).fill(1)]});
+    }
+  }
+  return best;
+}
+
+function scheduleScore(model,sessions) {
+  let required=0,modules=0,preferred=0;
+  for (const row of sessions) {
+    const task=model.tasks[row.id];
+    required+=Number(task.requiredDouble);
+    modules+=task.size;
+    if (task.size===2 && model.doubleTargets.get(task.load).preferred) preferred++;
+  }
+  return [required,modules,preferred];
+}
+
+function solveBlocks(model, previous, options) {
   const tasks = Object.values(model.tasks);
   const fixed = review(model, previous.filter(row => row.locked));
   let best = [];
-  if (fixed.errors.length) return { status: 'inviable', sessions: [], errors: [...model.errors, ...fixed.errors], pending: [...model.invalidLoads, ...tasks.map(task => task.label)] };
+  if (fixed.errors.length) return { status: 'inviable', sessions: [], errors: [...model.errors, ...fixed.errors], pending: [...model.invalidLoads, ...tasks.map(task => task.label)],pendingLoads:[] };
   const prior = new Map(previous.map(row => [row.id, row]));
   const placed = [...fixed.valid];
   best = [...placed];
   const ordered = tasks.filter(task => !placed.some(row => row.id === task.id));
-  const reduceDoubles = tasks.some(task=>task.lowerDoublePriority);
-  const rankDoubles = reduceDoubles&&tasks.some(task=>task.size===2&&!task.lowerDoublePriority);
-  const prioritize = reduceDoubles||tasks.some(task=>task.roomPriority>0);
+  const prioritize = tasks.some(task=>task.requiredDouble||task.roomPriority>0);
   const score = [0,0,0,0];
   function scoreRow(row,sign) {
-    score[0]+=sign;
     const task=model.tasks[row.id];
+    score[0]+=task.size*sign;
     if (task.roomPriority) score[task.roomPriority]+=task.size*sign;
-    if (rankDoubles&&task.size===2&&!task.lowerDoublePriority) score[3]+=sign;
+    if (task.requiredDouble) score[3]+=sign;
   }
   placed.forEach(row=>scoreRow(row,1));
   let bestScore=[...score];
@@ -253,7 +345,7 @@ function solve(data, previous = [], options = {}) {
       break;
     }
   }
-  const comparePriority = (a,b)=>Number(a.lowerDoublePriority)-Number(b.lowerDoublePriority)||b.roomPriority-a.roomPriority;
+  const comparePriority = (a,b)=>Number(b.requiredDouble)-Number(a.requiredDouble)||b.roomPriority-a.roomPriority;
   const deadline = Date.now() + (options.ms ?? 2000);
   let timedOut = false;
   let iterations = 0;
@@ -269,7 +361,7 @@ function solve(data, previous = [], options = {}) {
   const pop = () => { const row = placed.pop(); for (const key of resourceKeys(row)) byResource.get(key).delete(row); scoreRow(row,-1); };
   const possible = candidate => !conflict(model, candidate, [...new Set(resourceKeys(candidate).flatMap(key => [...(byResource.get(key) ?? [])]))]);
   fixed.valid.forEach(track);
-  const domains = new Map(ordered.map(task => [task.id,task.domain.map(slot => ({...slot,id:task.id,load:task.load,school:task.school,cycle:task.cycle,turn:task.turn,teacher:task.teacher,group:task.group,subject:task.subject,room:task.room}))]));
+  const domains = new Map(ordered.map(task => [task.id,task.domain.map(slot => scheduledSlot(task,slot))]));
   const countsByGroup = new Map();
   ordered.forEach(task=>countsByGroup.set(task.group,(countsByGroup.get(task.group) ?? 0)+task.size));
   const weekSize = 7;
@@ -340,8 +432,9 @@ function solve(data, previous = [], options = {}) {
       remember();
     }
   }
-  const pending = [...model.invalidLoads, ...tasks.filter(task => !best.some(row => row.id === task.id)).map(task => `${task.label} (${task.size} ${task.size === 1 ? 'módulo' : 'módulos'})`)];
-  return { status: full ? 'complete' : timedOut ? 'timeout' : 'inviable', sessions: best, pending, errors: model.errors.length ? model.errors : full || timedOut ? [] : ['La combinación de disponibilidad, carga, espacios y sesiones bloqueadas impide completar el horario. Revisa primero las sesiones pendientes.'] };
+  const unplaced=tasks.filter(task=>!best.some(row=>row.id===task.id));
+  const pending = [...model.invalidLoads, ...unplaced.filter(task=>!task.requiredDouble).map(task => `${task.label} (${task.size} ${task.size === 1 ? 'módulo' : 'módulos'})`)];
+  return { status: full ? 'complete' : timedOut ? 'timeout' : 'inviable', sessions: best, pending,pendingLoads:[...new Set(unplaced.map(task=>task.load))], errors: model.errors.length ? model.errors : full || timedOut ? [] : ['La combinación de disponibilidad, carga, espacios y sesiones bloqueadas impide completar el horario. Revisa primero las sesiones pendientes.'] };
 }
 
 if (typeof importScripts === 'function') self.onmessage = ({ data }) => self.postMessage(solve(data.data, data.previous, data.options));
@@ -807,7 +900,7 @@ function renderSchedule() {
   const reviewed = review(dataModel, db.sessions);
   const schoolTasks = Object.values(dataModel.tasks).filter(task => task.school === school);
   const schoolSessions = snap.sessions.filter(row => row.school === school);
-  const errors = draft ? [...dataModel.errors, ...reviewed.errors] : [];
+  const errors = draft ? [...dataModel.errors, ...reviewed.errors, ...requiredDoubleIssues(dataModel,reviewed.valid)] : [];
   const complete = draft ? schoolTasks.length > 0 && errors.length === 0 && schoolTasks.every(task => reviewed.valid.some(row => row.id === task.id)) : true;
   const filtered = schoolSessions.filter(row => row.turn === turn && (technologyView ? Boolean(technologyRoom&&row.room===technologyRoom.id) : view === 'school' || (view === 'space' ? row.room : row[view]) === item));
   const caption = technologyView ? technologyRoom?.name ?? 'Aula de Tecnología' : view === 'school' ? 'Horario general' : (list.find(row => row.id === item)?.name ?? 'Sin registros');
@@ -838,7 +931,7 @@ function renderSchedule() {
   const teachers = technologyView&&technologyRoom&&draft ? technologyTeachers(source,school) : [];
   if (teachers.length&&!teachers.some(row=>row.id===technologyTeacher)) technologyTeacher=teachers[0].id;
   const note = selected?.technologyRoomPriorities?.[technologyTeacher]?.topic??'';
-  const roomEditor = teachers.length ? `<div class="filters screen-only room-editor"><label>Docente para el aula<select id="technology-teacher" ${worker?'disabled':''}>${options(teachers,technologyTeacher,row=>`${row.name}${usesTechnologySpace(selected,row.id)?' · Usa el taller':''}`)}</select></label><label>Uso del aula<select id="technology-use" ${worker?'disabled':''}>${options(roomUseChoices,usesTechnologySpace(selected,technologyTeacher)?'yes':'no')}</select></label><label>Prioridad<select id="technology-priority" ${worker?'disabled':''}>${options(roomPriorityChoices,technologyPriority(selected,technologyTeacher))}</select></label><label>Tema o motivo<input id="technology-topic" value="${esc(note)}" maxlength="120" placeholder="Opcional" ${worker?'disabled':''}></label>${btn('Guardar configuración','save-technology-use',{class:'small',disabled:!!worker})}<p class="small-text muted">La prioridad orienta la generación. Los bloques dobles de docentes con más de 33 módulos contratados tienen prioridad reducida. Los horarios se conservan al guardar.</p></div>` : '';
+  const roomEditor = teachers.length ? `<div class="filters screen-only room-editor"><label>Docente para el aula<select id="technology-teacher" ${worker?'disabled':''}>${options(teachers,technologyTeacher,row=>`${row.name}${usesTechnologySpace(selected,row.id)?' · Usa el taller':''}`)}</select></label><label>Uso del aula<select id="technology-use" ${worker?'disabled':''}>${options(roomUseChoices,usesTechnologySpace(selected,technologyTeacher)?'yes':'no')}</select></label><label>Prioridad<select id="technology-priority" ${worker?'disabled':''}>${options(roomPriorityChoices,technologyPriority(selected,technologyTeacher))}</select></label><label>Tema o motivo<input id="technology-topic" value="${esc(note)}" maxlength="120" placeholder="Opcional" ${worker?'disabled':''}></label>${btn('Guardar configuración','save-technology-use',{class:'small',disabled:!!worker})}<p class="small-text muted">Esta prioridad orienta la asignación del aula. Los módulos dobles se configuran en Docentes.</p></div>` : '';
   const grid = technologyView&&!technologyRoom ? empty(draft?'Selecciona el espacio en Carga horaria → Configurar bloques de todas las materias.':'Esta versión se publicó antes de configurar el aula de Tecnología.') : currentTurn ? (technologyView&&!filtered.length ? empty('El aula no tiene reservas en este turno.') : '') + drawGrid(source, currentTurn, filtered, draft) : empty('Agrega un turno en Configuración.');
   return heading + summary + notices.join('') + panel(technologyView ? caption : 'Cuadrícula semanal', filters + roomEditor + metadata + grid, buttons);
 }
@@ -855,10 +948,9 @@ function drawGrid(source, currentTurn, sessions, editable) {
     const attrs = editable ? `type="button" data-action="session" data-id="${esc(session.id)}" draggable="${!session.locked && !worker}" ${worker ? 'disabled' : ''}` : '';
     const campus=get('schools',session.school,source);
     const techView=view==='technologyRoom'&&isTechnology(subject?.name);
-    const reduced=techView&&session.slots.length===2&&hasLowerDoublePriority(teacher?.contracts[session.school]);
     const ranked=techView&&technologyPriority(campus,session.teacher);
     const topic=campus?.technologyRoomPriorities?.[session.teacher]?.topic;
-    const priorityMark=reduced?'Bloque doble · prioridad reducida':ranked?`Prioridad ${roomPriorityLabel(campus,session.teacher).toLowerCase()}${topic?` · ${topic}`:''}`:'';
+    const priorityMark=ranked?`Prioridad ${roomPriorityLabel(campus,session.teacher).toLowerCase()}${topic?` · ${topic}`:''}`:'';
     return `<${tag} ${attrs} class="lesson" style="--group:${color(group?.color)}"><strong>${esc(title)} ${session.locked ? `<span title="Sesión bloqueada">${icon('lock')}</span>` : ''}</strong><small>${esc(meta)}</small>${priorityMark?`<small class="room-priority-mark">${esc(priorityMark)}</small>`:''}</${tag}>`;
   };
   const rows = currentTurn.rows.map((row, idx) => {
@@ -867,7 +959,7 @@ function drawGrid(source, currentTurn, sessions, editable) {
     return `<tr>${header}${currentTurn.days.map(day => {
       const here = sessions.filter(s => s.day === day && s.slots.includes(row.id));
       if (view==='technologyRoom') {
-        const rank = entry=>entry.slots.length===2&&hasLowerDoublePriority(get('teachers',entry.teacher,source)?.contracts[entry.school]) ? -1 : isTechnology(get('subjects',entry.subject,source)?.name)?technologyPriority(get('schools',entry.school,source),entry.teacher):0;
+        const rank = entry=>isTechnology(get('subjects',entry.subject,source)?.name)?technologyPriority(get('schools',entry.school,source),entry.teacher):0;
         here.sort((a,b)=>rank(b)-rank(a));
       }
       const target = moving && !move.swap && moving.turn === currentTurn.id && (moving.day!==day||moving.row!==idx) ? placement(m.tasks[moving.id],day,idx) : null;
@@ -902,9 +994,10 @@ function renderTeachers() {
   const rows = schoolTeachers();
   const cleanup = mode==='demo'&&demoTeacherCleanup(db).found.length ? btn('Quitar docentes de prueba','remove-demo-teachers') : '';
   const fromSchedule = btn('Tomar disponibilidad del horario','availability-from-schedule',{disabled:!!worker||!db.sessions.some(row=>row.school===school)});
-  return labeled('Docentes','Registra horas, disponibilidad semanal y compromisos en otros planteles.',cleanup + fromSchedule + btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!school||!!worker})) + panel('Personal docente',rows.length ? table(['Docente','Contratados','Frente a grupo','Reservados','Acciones'],rows.map(row => {
+  const priorities={required:'Obligatorios',preferred:'Si hay espacio',none:'Sin preferencia'};
+  return labeled('Docentes','Registra horas, disponibilidad semanal y compromisos en otros planteles.',cleanup + fromSchedule + btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!school||!!worker})) + panel('Personal docente',rows.length ? table(['Docente','Contratados','Frente a grupo','Reservados','Módulos dobles','Acciones'],rows.map(row => {
     const quota = row.contracts[school];
-    return [`${esc(row.name)}${hasLowerDoublePriority(quota)?'<br><small class="muted">Prioridad reducida en bloques dobles</small>':''}`,quota.contracted,quota.teaching,quota.reserved,`<div class="inline">${btn('Editar','edit-teachers',{id:row.id,class:'small'})}${btn('Disponibilidad','availability',{id:row.id,class:'small'})}</div>`];
+    return [esc(row.name),quota.contracted,quota.teaching,quota.reserved,priorities[doublePriority(quota)],`<div class="inline">${btn('Editar','edit-teachers',{id:row.id,class:'small'})}${btn('Disponibilidad','availability',{id:row.id,class:'small'})}</div>`];
   })) : empty('Agrega un docente o vincula a alguien registrado en otro plantel.'),btn('Agregar docente','edit-teachers',{class:'primary',disabled:!school}) + (db.teachers.some(row=>!row.contracts[school]) && school ? btn('Vincular docente','attach-teacher',{class:'small'}) : ''));
 }
 
@@ -1259,7 +1352,8 @@ function edit(kind,id) {
     subjects: () => fields(input('Nombre de la materia','name',row?.name)+select('Tipo de espacio requerido','type',types,row?.type,'Cualquier tipo')),
     rooms: () => fields(input('Nombre del espacio','name',row?.name)+select('Tipo de espacio','type',types,row?.type)),
     groups: () => fields(input('Grado y grupo','name',row?.name ?? '', 'text','required placeholder="1.º A"')+select('Turno','turn',schoolTurns(),row?.turn)+input('Color del grupo','color',color(row?.color),'color')),
-    teachers: () => fields(input('Nombre completo','name',row?.name)+number('Módulos contratados','contracted',quota?.contracted ?? 0)+number('Módulos frente a grupo','teaching',quota?.teaching ?? 0)+number('Módulos reservados','reserved',quota?.reserved ?? 0)+number('Traslado entre planteles (minutos)','travel',row?.travel ?? 0,0,240)),
+    teachers: () => fields(input('Nombre completo','name',row?.name)+number('Módulos contratados','contracted',quota?.contracted ?? 0)+number('Módulos frente a grupo','teaching',quota?.teaching ?? 0)+number('Módulos reservados','reserved',quota?.reserved ?? 0)+number('Traslado entre planteles (minutos)','travel',row?.travel ?? 0,0,240)+select('Prioridad de módulos dobles','double-priority',DOUBLE_PRIORITIES,quota?.doublePriority??'auto'))+
+      '<p class="hint small-text">Hasta 30 módulos contratados, la opción automática intenta respetar los dobles de Carga horaria y permite sencillos si hace falta. Con más de 30 programa sin preferencia. Para exigir dos módulos seguidos, elige Dobles obligatorios.</p>',
     loads: () => fields(select('Docente','teacher',schoolTeachers(),row?.teacher)+select('Materia','subject',schoolRows('subjects'),row?.subject)+select('Grupo','group',schoolGroups().map(group=>({...group,name:groupName(group)})),row?.group)+number('Módulos semanales','count',row?.count ?? 1,1,100)+select('Duración uniforme','block',[{id:1,name:'1 módulo'},{id:2,name:'2 módulos contiguos'}],row?.block)+select('Espacio reservado','room',schoolRows('rooms'),row?.room,'Sin espacio reservado')+input('Distribución semanal','distribution',row?.distribution?.join(' + ')??'','text','placeholder="Ej. 2 + 1"')+`<label><input name="distinct-days" type="checkbox" ${row?.distinctDays?'checked':''}> Bloques en días distintos</label>`) + '<p class="hint small-text">Escribe la distribución si necesitas combinar bloques de uno y dos módulos. Si queda vacía, se usa la duración uniforme o la regla predeterminada de la materia.</p>'
   };
   modal(`${row ? 'Editar' : 'Agregar'} ${labels[kind]}`, content[kind]() + removeButton(kind,row), form => {
@@ -1282,7 +1376,9 @@ function edit(kind,id) {
     if (kind === 'teachers') {
       const contracted = Number(values.contracted), teaching = Number(values.teaching), reserved = Number(values.reserved);
       if (teaching + reserved > contracted) throw new Error('Frente a grupo y reservados exceden los módulos contratados.');
-      Object.assign(record,{travel:Number(values.travel),contracts:{...record.contracts,[school]:{contracted,teaching,reserved}},availability:record.availability??{},commitments:record.commitments??[]});
+      const doublePriority=values['double-priority']??'auto';
+      if (!DOUBLE_PRIORITIES.some(row=>row.id===doublePriority)) throw new Error('Elige la prioridad de los módulos dobles.');
+      Object.assign(record,{travel:Number(values.travel),contracts:{...record.contracts,[school]:{contracted,teaching,reserved,doublePriority}},availability:record.availability??{},commitments:record.commitments??[]});
     }
     if (kind === 'loads') {
       const count = Number(values.count), block = Number(values.block), subject = get('subjects',values.subject);
@@ -1500,7 +1596,8 @@ function availability(id, choose) {
 
 function validateDraft() {
   const m = model(), reviewResult = review(m,db.sessions);
-  const pending = Object.values(m.tasks).filter(task=>!reviewResult.valid.some(row=>row.id===task.id)).map(task=>task.label);
+  const pending = [...requiredDoubleIssues(m,reviewResult.valid),...Object.values(m.tasks)
+    .filter(task=>!task.requiredDouble&&!reviewResult.valid.some(row=>row.id===task.id)).map(task=>task.label)];
   const errors = [...m.errors,...reviewResult.errors];
   result = {status:errors.length||pending.length?'partial':'complete',pending,errors,sessions:[]};
   if (!errors.length && !pending.length) notify('Horario validado. Todas las asignaciones registradas están programadas.');
@@ -1592,7 +1689,8 @@ function publish() {
   const m = model(), checked = review(m,db.sessions);
   const scheduled = checked.valid.filter(row=>row.school===school);
   const tasks = Object.values(m.tasks).filter(task=>task.school===school);
-  if (!tasks.length || m.errors.length || checked.errors.length || tasks.length!==scheduled.length) throw new Error('Valida el borrador completo antes de publicar.');
+  if (!tasks.length || m.errors.length || checked.errors.length || tasks.length!==scheduled.length ||
+      requiredDoubleIssues(m,checked.valid).length) throw new Error('Valida el borrador completo antes de publicar.');
   const previous = db.versions.find(row=>row.school===school);
   const old = new Map(previous?.sessions.filter(row=>row.school===school).map(row=>[row.id,row]) ?? []);
   const changes = scheduled.filter(row=>{const before=old.get(row.id);return !before||before.day!==row.day||before.start!==row.start||before.teacher!==row.teacher||before.room!==row.room||before.end!==row.end;});
@@ -1614,7 +1712,7 @@ function duplicate() {
   const snap = scheduleSource();
   const snapshot = snap.sessions.filter(row=>row.school===school);
   const candidate = [...db.sessions.filter(row=>row.school!==school),...snapshot];
-  const m = model(), checked = review(m,candidate);
+  const m = createModel({...db,sessions:candidate}), checked = review(m,candidate);
   const locked = db.sessions.filter(row=>row.school===school&&row.locked);
   const displaced = locked.some(row=>!snapshot.some(entry=>entry.id===row.id&&entry.day===row.day&&entry.row===row.row));
   if (checked.errors.length || displaced) throw new Error(displaced?'El borrador tiene bloqueos que esta versión movería. Revísalos primero.':`La versión requiere ajustes a la configuración actual. ${checked.errors[0]}`);
