@@ -453,7 +453,8 @@ function planPdfImport(data, entries, pages, target, makeId) {
     if (!groups.length) { next.groups.push(group); counts.groups++; }
     const label = entry.subject.trim() || 'Materia por confirmar';
     const subjectMatches = lookup('subjects','name',label).filter(subject=>subject.school===target.school);
-    const subject = subjectMatches[0] ?? {id:makeId(),school:target.school,name:label,type:''};
+    const technologyRoom = isTechnology(label) ? next.rooms.find(row=>row.id===next.schools.find(campus=>campus.id===target.school)?.technologyRoom&&row.school===target.school) : null;
+    const subject = subjectMatches[0] ?? {id:makeId(),school:target.school,name:label,type:technologyRoom?.type??'',requiredRoom:technologyRoom?.id};
     if (!subjectMatches.length) { next.subjects.push(subject); counts.subjects++; }
     const existing = next.sessions.find(session=>session.turn===turn.id&&session.day===entry.day&&session.slots.includes(turn.rows[row].id)&&session.teacher===teacher.id&&session.group===group.id&&session.subject===subject.id);
     const key = `${teacher.id}|${group.id}|${subject.id}|${entry.day}|${row}`;
@@ -779,7 +780,7 @@ function renderLoads() {
   const filter = `<div class="filters"><label>Organizar por<select id="load-view"><option value="group" ${loadView==='group'?'selected':''}>Grupo</option><option value="teacher" ${loadView==='teacher'?'selected':''}>Docente</option></select></label><label>Mostrar<select id="load-item"><option value="">Todos</option>${options(list,loadItem)}</select></label></div>`;
   const rows = loads.map(row => [esc(get('teachers',row.teacher)?.name),esc(get('subjects',row.subject)?.name),esc(groupName(get('groups',row.group))),row.count,row.distribution ? esc(loadBlocks(row).join(' + ')) : row.block,esc(get('rooms',row.room)?.name ?? '—'),btn('Editar','edit-loads',{id:row.id,class:'small'})]);
   const summary = loadRuleReview?.school===school ? loadRuleReview.html : '';
-  return labeled('Carga horaria','Asigna materias, docentes y módulos semanales. Las horas de contrato se capturan en módulos.',btn('Configurar Tecnología y Español','subject-rules',{disabled:!school||!!worker})) + summary + panel('Matriz de asignaciones',filter + (loads.length ? table(['Docente','Materia','Grupo','Módulos','Distribución','Espacio','Acciones'],rows) : empty('Agrega grupos, materias y docentes para registrar asignaciones.')),btn('Agregar asignación','edit-loads',{class:'primary',disabled:!groups.length||!teachers.length||!schoolRows('subjects').length}));
+  return labeled('Carga horaria','Asigna materias, docentes y módulos semanales. Las horas de contrato se capturan en módulos.',btn('Configurar bloques de todas las materias','subject-rules',{disabled:!school||!!worker})) + summary + panel('Matriz de asignaciones',filter + (loads.length ? table(['Docente','Materia','Grupo','Módulos','Distribución','Espacio','Acciones'],rows) : empty('Agrega grupos, materias y docentes para registrar asignaciones.')),btn('Agregar asignación','edit-loads',{class:'primary',disabled:!groups.length||!teachers.length||!schoolRows('subjects').length}));
 }
 
 function reconcileBlocks(data, ids) {
@@ -820,16 +821,13 @@ function reconcileBlocks(data, ids) {
   return pending;
 }
 
-const weeklyPresets = {tech:[2,1],spanish:[2,2,1]};
-function subjectFamily(name) {
-  const key=pdfKey(name);
-  if (/^(?:tec|tecnol|tecnologia)(?: [123]| i{1,3})?$/.test(key)) return 'tech';
-  if (/^(?:esp|espanol|lengua materna espanol)(?: [123]| i{1,3})?$/.test(key)) return 'spanish';
-  return '';
-}
+const pairedBlocks = count=>[...Array(Math.floor(count/2)).fill(2),...(count%2?[1]:[])];
+const isTechnology = name => /^(?:tec|tecnol|tecnologia)(?: [123]| i{1,3})?$/.test(pdfKey(name));
 
-function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid) {
+function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid, scope) {
   const next=copy(data), pending=[], changedIds=[];
+  const campus=next.schools.find(row=>row.id===schoolId);
+  if (!campus) throw new Error('Selecciona un plantel.');
   let room=next.rooms.find(entry=>entry.id===roomId&&entry.school===schoolId);
   if (!room && !roomId) {
     if (!roomName.trim()) throw new Error('Escribe el nombre del aula compartida.');
@@ -837,26 +835,42 @@ function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid) {
     if (!room) { room={id:makeId(),school:schoolId,name:roomName.trim(),type:'Aula'};next.rooms.push(room); }
   }
   if (!room) throw new Error('Selecciona un espacio del plantel.');
-  for (const [family,name] of [['tech','Tecnología'],['spanish','Español']]) {
-    if (!next.subjects.some(subject=>subject.school===schoolId&&subjectFamily(subject.name)===family)) next.subjects.push({id:makeId(),school:schoolId,name,type:''});
-  }
-  for (const subject of next.subjects.filter(row=>row.school===schoolId&&subjectFamily(row.name))) {
-    const family=subjectFamily(subject.name);
-    const pattern=weeklyPresets[family];
-    const count=pattern.reduce((sum,size)=>sum+size,0);
-    subject.defaultDistribution=pattern;
-    subject.defaultDistinctDays=true;
-    if (family==='tech') { subject.requiredRoom=room.id; subject.type=room.type; }
-    for (const load of next.loads.filter(row=>row.subject===subject.id)) {
-      const group=next.groups.find(row=>row.id===load.group);
-      if (family==='tech') {
+  campus.weeklyPairs=true;
+  campus.technologyRoom=room.id;
+  const turns = new Map(next.turns.filter(row=>row.school===schoolId).map(row=>[row.id,row]));
+  const groups = new Map(next.groups.filter(row=>turns.has(row.turn)).map(row=>[row.id,row]));
+  for (const subject of next.subjects.filter(row=>row.school===schoolId)) {
+    const technology=isTechnology(subject.name);
+    delete subject.defaultDistribution;
+    delete subject.defaultDistinctDays;
+    if (technology) { subject.requiredRoom=room.id; subject.type=room.type; }
+    const byGroup=new Map();
+    for (const load of next.loads.filter(row=>row.subject===subject.id&&groups.has(row.group))) {
+      if (technology) {
         load.room=room.id;
         next.sessions.filter(row=>row.load===load.id).forEach(row=>{row.room=room.id;});
       }
-      if (load.count!==count) { pending.push(`${subject.name} · ${group?.name}: tiene ${load.count} módulos y la regla ${pattern.join(' + ')} requiere ${count}.`); continue; }
-      load.distribution=pattern;
-      load.distinctDays=true;
-      changedIds.push(load.id);
+      if (!byGroup.has(load.group)) byGroup.set(load.group,[]);
+      byGroup.get(load.group).push(load);
+    }
+    for (const [groupId,loads] of byGroup) {
+      if (scope && !scope.has(`${subject.id}|${groupId}`)) continue;
+      const total=loads.reduce((sum,load)=>sum+load.count,0);
+      if (total<=2) continue;
+      const odd=loads.filter(load=>load.count%2).length;
+      const group=groups.get(groupId);
+      const label=`${subject.name} · ${group.name}`;
+      if (odd>total%2) {
+        pending.push(`${label}: ${pairedBlocks(total).join(' + ')} requiere revisar cómo se reparten los ${total} módulos entre sus docentes.`);
+        continue;
+      }
+      const days=turns.get(group.turn).days.length;
+      if (Math.ceil(total/2)>days) pending.push(`${label}: la distribución ${pairedBlocks(total).join(' + ')} necesita ${Math.ceil(total/2)} días y el turno tiene ${days}.`);
+      for (const load of loads) {
+        load.distribution=pairedBlocks(load.count);
+        load.distinctDays=true;
+        changedIds.push(load.id);
+      }
     }
   }
   pending.push(...reconcileBlocks(next,changedIds).map(label=>`${label}: los módulos cargados necesitan reorganizarse para cumplir la distribución.`));
@@ -870,14 +884,18 @@ function configureSubjectRules(data, schoolId, roomId, roomName, makeId=uid) {
   return {next,room,pending,clashes,updated:changedIds.length};
 }
 
+function rememberRuleReview(plan) {
+  const details = (title,items)=>items.length?`<details class="hint" open><summary>${esc(title)} (${items.length})</summary><ul>${items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></details>`:'';
+  loadRuleReview={school,html:`<div class="notice"><p>${plan.updated} asignaciones configuradas. El aula compartida de Tecnología es <strong>${esc(plan.room.name)}</strong>.</p>${details('Distribuciones que requieren revisión',plan.pending)}${details('Cruces en el aula compartida',plan.clashes)}${plan.pending.length||plan.clashes.length?'<p class="hint">Revisa los cruces y genera un borrador compatible cuando estés lista.</p>':''}</div>`};
+}
+
 function openSubjectRules() {
-  const existing=schoolRows('subjects').find(row=>subjectFamily(row.name)==='tech'&&row.requiredRoom)?.requiredRoom;
-  modal('Configurar Tecnología y Español',`<p class="hint">Tecnología se reparte en <strong>2 + 1</strong> y Español en <strong>2 + 2 + 1</strong>, con los bloques en días distintos. El aula de Tecnología se comparte entre todos sus docentes.</p>${fields(select('Aula compartida','rule-room',schoolRows('rooms'),existing,'Crear un aula')+input('Nombre si creas un aula','rule-room-name','Aula de Tecnología','text','maxlength="80"'))}<p class="hint">Se conservan las horas del borrador. Las asignaciones con otra carga semanal se mostrarán para revisión.</p>`,form=>{
+  const existing=get('schools',school)?.technologyRoom??schoolRows('subjects').find(row=>isTechnology(row.name)&&row.requiredRoom)?.requiredRoom;
+  modal('Configurar bloques de todas las materias',`<p class="hint">Las materias con más de dos módulos semanales por grupo se distribuyen en bloques dobles, con una sesión individual si la carga es impar. Por ejemplo, 3 se distribuye en <strong>2 + 1</strong>, 5 en <strong>2 + 2 + 1</strong> y 6 en <strong>2 + 2 + 2</strong>. Los bloques quedan en días distintos.</p>${fields(select('Aula compartida de Tecnología','rule-room',schoolRows('rooms'),existing,'Crear un aula')+input('Nombre si creas un aula','rule-room-name','Aula de Tecnología','text','maxlength="80"'))}<p class="hint">Las horas del borrador se conservan y las materias que requieren ajustes aparecen en la revisión.</p>`,form=>{
     const plan=configureSubjectRules(db,school,form.get('rule-room'),form.get('rule-room-name'));
     db=plan.next;
-    const details = (title,items)=>items.length?`<h3 class="hint">${esc(title)}</h3><ul>${items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul>`:'';
-    loadRuleReview={school,html:`<div class="notice"><p>${plan.updated} asignaciones configuradas. El aula compartida es <strong>${esc(plan.room.name)}</strong>.</p>${details('Distribuciones que requieren revisión',plan.pending)}${details('Cruces en el aula compartida',plan.clashes)}${plan.pending.length||plan.clashes.length?'<p class="hint">Revisa los cruces y genera un borrador compatible cuando estés lista.</p>':''}</div>`};
-    changed(`Configuró los bloques de Tecnología y Español · aula compartida ${plan.room.name}`);
+    rememberRuleReview(plan);
+    changed(`Configuró los bloques de todas las materias · aula compartida de Tecnología ${plan.room.name}`);
   },'Aplicar reglas');
 }
 
@@ -993,11 +1011,19 @@ function applyPdfImport(state,form) {
     throw new Error('El borrador sigue intacto. Revisa los conflictos para poder importar.');
   }
   const count = plan.counts;
-  db = plan.next;
+  const campus=get('schools',school);
+  let adjusted;
+  if (campus?.weeklyPairs && campus.technologyRoom && count.sessions) {
+    const previous = new Map(db.loads.map(row=>[row.id,row.count]));
+    const scope = new Set(plan.next.loads.filter(row=>previous.get(row.id)!==row.count).map(row=>`${row.subject}|${row.group}`));
+    adjusted=configureSubjectRules(plan.next,school,campus.technologyRoom,'',uid,scope);
+    rememberRuleReview(adjusted);
+  }
+  db = adjusted?.next??plan.next;
   turn = plan.turn.id; version = 'draft'; page = 'horario'; view = 'school'; item = '';
   const exceptions = plan.applied.length ? ` · Autorizó bloque de tres: ${plan.applied.map(item=>item.label).join(' / ')}` : '';
   changed(`Importó horarios PDF · ${count.sessions} sesiones · ${count.teachers} docentes nuevos${exceptions}`);
-  notify(`Importación revisada: ${count.sessions} sesiones nuevas, ${count.duplicates} repetidas y ${count.teachers} docentes nuevos.`);
+  notify(`Importación revisada: ${count.sessions} sesiones nuevas, ${count.duplicates} repetidas y ${count.teachers} docentes nuevos.${adjusted?.pending.length?' Revisa la distribución de las asignaciones desde Carga horaria.':''}`);
 }
 
 const fields = html => `<div class="fields">${html}</div>`;
@@ -1034,6 +1060,10 @@ function edit(kind,id) {
       if (!record.days.length || !record.rows.some(slot=>!slot.break) || record.rows.some((slot,i)=>!slot.name||slot.start>=slot.end||(i&&record.rows[i-1].end>slot.start))) throw new Error('Selecciona días y escribe módulos y recesos con horas consecutivas o separadas, ordenadas y sin traslapes.');
     }
     if (kind === 'subjects' || kind === 'rooms') record.type = values.type;
+    if (kind==='subjects' && isTechnology(record.name) && get('schools',school)?.technologyRoom) {
+      const required=get('rooms',get('schools',school).technologyRoom);
+      if (required) { record.requiredRoom=required.id; record.type=required.type; }
+    }
     if (kind === 'groups') Object.assign(record,{turn:values.turn,color:color(values.color)});
     if (kind === 'teachers') {
       const contracted = Number(values.contracted), teaching = Number(values.teaching), reserved = Number(values.reserved);
@@ -1044,11 +1074,12 @@ function edit(kind,id) {
       const count = Number(values.count), block = Number(values.block), subject = get('subjects',values.subject), room = get('rooms',subject?.requiredRoom||values.room);
       const text=values.distribution.trim();
       if (text&&!/^[12](?:\s*\+\s*[12])*$/.test(text)) throw new Error('Escribe bloques de 1 o 2 separados por +, por ejemplo 2 + 1.');
-      const distribution=text?text.split('+').map(Number):subject?.defaultDistribution;
+      const automatic=get('schools',school)?.weeklyPairs&&count>2;
+      const distribution=text?text.split('+').map(Number):automatic?pairedBlocks(count):subject?.defaultDistribution;
       if (distribution ? distribution.reduce((sum,size)=>sum+size,0)!==count : count%block) throw new Error('La distribución o duración de los bloques debe coincidir con los módulos semanales.');
       if (subject?.type && room?.type !== subject.type) throw new Error(`Selecciona un espacio de tipo ${subject.type}.`);
       if (db.loads.some(load=>load.id!==record.id&&load.teacher===values.teacher&&load.group===values.group&&load.subject===values.subject)) throw new Error('La asignación ya existe. Edita su carga semanal.');
-      Object.assign(record,{teacher:values.teacher,subject:values.subject,group:values.group,room:room?.id??'',count,block,distribution,distinctDays:text?form.has('distinct-days'):form.has('distinct-days')||Boolean(subject?.defaultDistinctDays)});
+      Object.assign(record,{teacher:values.teacher,subject:values.subject,group:values.group,room:room?.id??'',count,block,distribution,distinctDays:form.has('distinct-days')||(!text&&(automatic||Boolean(subject?.defaultDistinctDays)))});
     }
     const duplicate = ['turns','rooms','subjects','groups'].includes(kind) && db[kind].some(entry=>entry.id!==record.id&&entry.school===record.school&&entry.turn===record.turn&&entry.name.toLowerCase()===record.name.toLowerCase());
     if (duplicate) throw new Error('Ya existe un registro con ese nombre en este plantel o turno.');
@@ -1062,7 +1093,7 @@ function edit(kind,id) {
 
 function remove(kind,id) {
   const row = get(kind,id);
-  const used = ({schools:()=>db.turns.some(t=>t.school===id)||db.subjects.some(s=>s.school===id)||db.rooms.some(r=>r.school===id)||db.teachers.some(t=>t.contracts[id])||db.versions.some(v=>v.school===id),turns:()=>db.groups.some(g=>g.turn===id),teachers:()=>db.loads.some(l=>l.teacher===id),groups:()=>db.loads.some(l=>l.group===id),subjects:()=>db.loads.some(l=>l.subject===id),rooms:()=>db.loads.some(l=>l.room===id)||db.subjects.some(s=>s.requiredRoom===id),loads:()=>db.sessions.some(s=>s.load===id&&s.locked)})[kind]();
+  const used = ({schools:()=>db.turns.some(t=>t.school===id)||db.subjects.some(s=>s.school===id)||db.rooms.some(r=>r.school===id)||db.teachers.some(t=>t.contracts[id])||db.versions.some(v=>v.school===id),turns:()=>db.groups.some(g=>g.turn===id),teachers:()=>db.loads.some(l=>l.teacher===id),groups:()=>db.loads.some(l=>l.group===id),subjects:()=>db.loads.some(l=>l.subject===id),rooms:()=>db.loads.some(l=>l.room===id)||db.subjects.some(s=>s.requiredRoom===id)||db.schools.some(s=>s.technologyRoom===id),loads:()=>db.sessions.some(s=>s.load===id&&s.locked)})[kind]();
   if (used) { $('#form-error').textContent = 'El registro está en uso. Quita sus asignaciones o desbloquea las sesiones vinculadas antes de borrarlo.'; return; }
   modal('Eliminar registro', `<p>Se eliminará ${esc(row.name ?? get('subjects',row.subject)?.name)} de la configuración actual.</p>`,()=>{
     db[kind] = db[kind].filter(entry=>entry.id!==id);
