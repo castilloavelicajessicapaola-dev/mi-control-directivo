@@ -82,6 +82,10 @@ function technologyPriority(school,teacherId) {
   return [1,2].includes(entry?.level)?entry.level:0;
 }
 
+function hasLowerDoublePriority(contract) {
+  return Number(contract?.contracted)>33;
+}
+
 function loadBlocks(load) {
   if (Array.isArray(load.distribution)) return load.distribution.length&&load.distribution.every(size=>size===1||size===2)&&load.distribution.reduce((sum,size)=>sum+size,0)===load.count ? [...load.distribution].sort((a,b)=>b-a) : [];
   return [1,2].includes(load.block)&&Number.isInteger(load.count)&&load.count>0&&load.count%load.block===0 ? Array(load.count/load.block).fill(load.block) : [];
@@ -148,8 +152,9 @@ function createModel(data) {
     }
     for (const [ordinal,size] of blocks.entries()) {
       const id = `${load.id}:${ordinal}`;
-      const roomPriority=tech?.uses&&load.room===tech.room ? technologyPriority(school,load.teacher) : 0;
-      model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain:domains.get(size), size,roomPriority };
+      const lowerDoublePriority=size===2&&hasLowerDoublePriority(quota);
+      const roomPriority=!lowerDoublePriority&&tech?.uses&&load.room===tech.room ? technologyPriority(school,load.teacher) : 0;
+      model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain:domains.get(size), size,roomPriority,lowerDoublePriority };
     }
     for (const [size,domain] of domains) {
       const capacity = turn.days.reduce((sum, day) => {
@@ -229,15 +234,26 @@ function solve(data, previous = [], options = {}) {
   const placed = [...fixed.valid];
   best = [...placed];
   const ordered = tasks.filter(task => !placed.some(row => row.id === task.id));
-  const prioritize = tasks.some(task=>task.roomPriority>0);
-  const score = [0,0,0];
-  const scoreRow = (row,sign)=>{score[model.tasks[row.id].roomPriority]+=row.slots.length*sign;};
-  if (prioritize) placed.forEach(row=>scoreRow(row,1));
+  const reduceDoubles = tasks.some(task=>task.lowerDoublePriority);
+  const rankDoubles = reduceDoubles&&tasks.some(task=>task.size===2&&!task.lowerDoublePriority);
+  const prioritize = reduceDoubles||tasks.some(task=>task.roomPriority>0);
+  const score = [0,0,0,0];
+  function scoreRow(row,sign) {
+    score[0]+=sign;
+    const task=model.tasks[row.id];
+    if (task.roomPriority) score[task.roomPriority]+=task.size*sign;
+    if (rankDoubles&&task.size===2&&!task.lowerDoublePriority) score[3]+=sign;
+  }
+  placed.forEach(row=>scoreRow(row,1));
   let bestScore=[...score];
   function remember() {
-    const better = !prioritize ? placed.length>best.length : score[2]>bestScore[2] || (score[2]===bestScore[2] && (score[1]>bestScore[1] || (score[1]===bestScore[1]&&placed.length>best.length)));
-    if (better) { best=[...placed]; bestScore=[...score]; }
+    for (let rank=score.length-1;rank>=0;rank--) {
+      if (score[rank]===bestScore[rank]) continue;
+      if (score[rank]>bestScore[rank]) { best=[...placed]; bestScore=[...score]; }
+      break;
+    }
   }
+  const comparePriority = (a,b)=>Number(a.lowerDoublePriority)-Number(b.lowerDoublePriority)||b.roomPriority-a.roomPriority;
   const deadline = Date.now() + (options.ms ?? 2000);
   let timedOut = false;
   let iterations = 0;
@@ -249,8 +265,8 @@ function solve(data, previous = [], options = {}) {
       byResource.get(key).add(row);
     }
   };
-  const push = row => { placed.push(row); track(row); if (prioritize) scoreRow(row,1); };
-  const pop = () => { const row = placed.pop(); for (const key of resourceKeys(row)) byResource.get(key).delete(row); if (prioritize) scoreRow(row,-1); };
+  const push = row => { placed.push(row); track(row); scoreRow(row,1); };
+  const pop = () => { const row = placed.pop(); for (const key of resourceKeys(row)) byResource.get(key).delete(row); scoreRow(row,-1); };
   const possible = candidate => !conflict(model, candidate, [...new Set(resourceKeys(candidate).flatMap(key => [...(byResource.get(key) ?? [])]))]);
   fixed.valid.forEach(track);
   const domains = new Map(ordered.map(task => [task.id,task.domain.map(slot => ({...slot,id:task.id,load:task.load,school:task.school,cycle:task.cycle,turn:task.turn,teacher:task.teacher,group:task.group,subject:task.subject,room:task.room}))]));
@@ -270,7 +286,7 @@ function solve(data, previous = [], options = {}) {
   };
   const sortCandidates = (a,b,variant=0) => weight(b) - weight(a) || (a.day + variant) % weekSize - (b.day + variant) % weekSize || (variant % 2 ? b.row - a.row : a.row - b.row);
   function fastPass(variant) {
-    const ranked = [...ordered].sort((a,b)=>(variant%2===0 ? b.roomPriority-a.roomPriority : 0) || a.domain.length-b.domain.length || b.roomPriority-a.roomPriority || countsByGroup.get(b.group)-countsByGroup.get(a.group) || b.size-a.size || (variant%2 ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)));
+    const ranked = [...ordered].sort((a,b)=>(variant%2===0 ? comparePriority(a,b) : 0) || a.domain.length-b.domain.length || comparePriority(a,b) || countsByGroup.get(b.group)-countsByGroup.get(a.group) || b.size-a.size || (variant%2 ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)));
     for (const task of ranked) {
       if (Date.now() >= deadline) break;
       const candidates = domains.get(task.id).filter(possible).sort((a,b)=>sortCandidates(a,b,variant));
@@ -294,7 +310,7 @@ function solve(data, previous = [], options = {}) {
       seen.add(equivalent);
       const available = domains.get(task.id).filter(possible);
       if (!available.length) return false;
-      if (!candidates || available.length < candidates.length || (available.length===candidates.length&&task.roomPriority>chosen.roomPriority)) { chosen = task; candidates = available; }
+      if (!candidates || available.length < candidates.length || (available.length===candidates.length&&comparePriority(task,chosen)<0)) { chosen = task; candidates = available; }
     }
     const rest = remaining.filter(task => task !== chosen);
     candidates.sort((a,b)=>sortCandidates(a,b,options.variant));
@@ -313,7 +329,7 @@ function solve(data, previous = [], options = {}) {
   }
   if (!full) {
     const starts = prioritize ? [[...best],fixed.valid] : [[...best]];
-    const ranked = prioritize ? [...ordered].sort((a,b)=>b.roomPriority-a.roomPriority||a.domain.length-b.domain.length) : ordered;
+    const ranked = prioritize ? [...ordered].sort((a,b)=>comparePriority(a,b)||a.domain.length-b.domain.length) : ordered;
     for (const start of starts) {
       while (placed.length) pop();
       start.forEach(push);
@@ -822,7 +838,7 @@ function renderSchedule() {
   const teachers = technologyView&&technologyRoom&&draft ? technologyTeachers(source,school) : [];
   if (teachers.length&&!teachers.some(row=>row.id===technologyTeacher)) technologyTeacher=teachers[0].id;
   const note = selected?.technologyRoomPriorities?.[technologyTeacher]?.topic??'';
-  const roomEditor = teachers.length ? `<div class="filters screen-only room-editor"><label>Docente para el aula<select id="technology-teacher" ${worker?'disabled':''}>${options(teachers,technologyTeacher,row=>`${row.name}${usesTechnologySpace(selected,row.id)?' · Usa el taller':''}`)}</select></label><label>Uso del aula<select id="technology-use" ${worker?'disabled':''}>${options(roomUseChoices,usesTechnologySpace(selected,technologyTeacher)?'yes':'no')}</select></label><label>Prioridad<select id="technology-priority" ${worker?'disabled':''}>${options(roomPriorityChoices,technologyPriority(selected,technologyTeacher))}</select></label><label>Tema o motivo<input id="technology-topic" value="${esc(note)}" maxlength="120" placeholder="Opcional" ${worker?'disabled':''}></label>${btn('Guardar configuración','save-technology-use',{class:'small',disabled:!!worker})}<p class="small-text muted">La prioridad orienta la generación de las clases de Tecnología que reservan el taller. Los horarios se conservan al guardar.</p></div>` : '';
+  const roomEditor = teachers.length ? `<div class="filters screen-only room-editor"><label>Docente para el aula<select id="technology-teacher" ${worker?'disabled':''}>${options(teachers,technologyTeacher,row=>`${row.name}${usesTechnologySpace(selected,row.id)?' · Usa el taller':''}`)}</select></label><label>Uso del aula<select id="technology-use" ${worker?'disabled':''}>${options(roomUseChoices,usesTechnologySpace(selected,technologyTeacher)?'yes':'no')}</select></label><label>Prioridad<select id="technology-priority" ${worker?'disabled':''}>${options(roomPriorityChoices,technologyPriority(selected,technologyTeacher))}</select></label><label>Tema o motivo<input id="technology-topic" value="${esc(note)}" maxlength="120" placeholder="Opcional" ${worker?'disabled':''}></label>${btn('Guardar configuración','save-technology-use',{class:'small',disabled:!!worker})}<p class="small-text muted">La prioridad orienta la generación. Los bloques dobles de docentes con más de 33 módulos contratados tienen prioridad reducida. Los horarios se conservan al guardar.</p></div>` : '';
   const grid = technologyView&&!technologyRoom ? empty(draft?'Selecciona el espacio en Carga horaria → Configurar bloques de todas las materias.':'Esta versión se publicó antes de configurar el aula de Tecnología.') : currentTurn ? (technologyView&&!filtered.length ? empty('El aula no tiene reservas en este turno.') : '') + drawGrid(source, currentTurn, filtered, draft) : empty('Agrega un turno en Configuración.');
   return heading + summary + notices.join('') + panel(technologyView ? caption : 'Cuadrícula semanal', filters + roomEditor + metadata + grid, buttons);
 }
@@ -838,8 +854,12 @@ function drawGrid(source, currentTurn, sessions, editable) {
     const tag = editable ? 'button' : 'div';
     const attrs = editable ? `type="button" data-action="session" data-id="${esc(session.id)}" draggable="${!session.locked && !worker}" ${worker ? 'disabled' : ''}` : '';
     const campus=get('schools',session.school,source);
-    const ranked=view==='technologyRoom'&&isTechnology(subject?.name)&&technologyPriority(campus,session.teacher);
-    return `<${tag} ${attrs} class="lesson" style="--group:${color(group?.color)}"><strong>${esc(title)} ${session.locked ? `<span title="Sesión bloqueada">${icon('lock')}</span>` : ''}</strong><small>${esc(meta)}</small>${ranked?`<small class="room-priority-mark">Prioridad ${roomPriorityLabel(campus,session.teacher).toLowerCase()}${campus.technologyRoomPriorities[session.teacher].topic?` · ${esc(campus.technologyRoomPriorities[session.teacher].topic)}`:''}</small>`:''}</${tag}>`;
+    const techView=view==='technologyRoom'&&isTechnology(subject?.name);
+    const reduced=techView&&session.slots.length===2&&hasLowerDoublePriority(teacher?.contracts[session.school]);
+    const ranked=techView&&technologyPriority(campus,session.teacher);
+    const topic=campus?.technologyRoomPriorities?.[session.teacher]?.topic;
+    const priorityMark=reduced?'Bloque doble · prioridad reducida':ranked?`Prioridad ${roomPriorityLabel(campus,session.teacher).toLowerCase()}${topic?` · ${topic}`:''}`:'';
+    return `<${tag} ${attrs} class="lesson" style="--group:${color(group?.color)}"><strong>${esc(title)} ${session.locked ? `<span title="Sesión bloqueada">${icon('lock')}</span>` : ''}</strong><small>${esc(meta)}</small>${priorityMark?`<small class="room-priority-mark">${esc(priorityMark)}</small>`:''}</${tag}>`;
   };
   const rows = currentTurn.rows.map((row, idx) => {
     const header = `<th scope="row">${esc(row.name)}<br><small class="muted">${row.start}–${row.end}</small></th>`;
@@ -847,7 +867,7 @@ function drawGrid(source, currentTurn, sessions, editable) {
     return `<tr>${header}${currentTurn.days.map(day => {
       const here = sessions.filter(s => s.day === day && s.slots.includes(row.id));
       if (view==='technologyRoom') {
-        const rank = entry=>isTechnology(get('subjects',entry.subject,source)?.name)?technologyPriority(get('schools',entry.school,source),entry.teacher):0;
+        const rank = entry=>entry.slots.length===2&&hasLowerDoublePriority(get('teachers',entry.teacher,source)?.contracts[entry.school]) ? -1 : isTechnology(get('subjects',entry.subject,source)?.name)?technologyPriority(get('schools',entry.school,source),entry.teacher):0;
         here.sort((a,b)=>rank(b)-rank(a));
       }
       const target = moving && !move.swap && moving.turn === currentTurn.id && (moving.day!==day||moving.row!==idx) ? placement(m.tasks[moving.id],day,idx) : null;
@@ -884,7 +904,7 @@ function renderTeachers() {
   const fromSchedule = btn('Tomar disponibilidad del horario','availability-from-schedule',{disabled:!!worker||!db.sessions.some(row=>row.school===school)});
   return labeled('Docentes','Registra horas, disponibilidad semanal y compromisos en otros planteles.',cleanup + fromSchedule + btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!school||!!worker})) + panel('Personal docente',rows.length ? table(['Docente','Contratados','Frente a grupo','Reservados','Acciones'],rows.map(row => {
     const quota = row.contracts[school];
-    return [esc(row.name),quota.contracted,quota.teaching,quota.reserved,`<div class="inline">${btn('Editar','edit-teachers',{id:row.id,class:'small'})}${btn('Disponibilidad','availability',{id:row.id,class:'small'})}</div>`];
+    return [`${esc(row.name)}${hasLowerDoublePriority(quota)?'<br><small class="muted">Prioridad reducida en bloques dobles</small>':''}`,quota.contracted,quota.teaching,quota.reserved,`<div class="inline">${btn('Editar','edit-teachers',{id:row.id,class:'small'})}${btn('Disponibilidad','availability',{id:row.id,class:'small'})}</div>`];
   })) : empty('Agrega un docente o vincula a alguien registrado en otro plantel.'),btn('Agregar docente','edit-teachers',{class:'primary',disabled:!school}) + (db.teachers.some(row=>!row.contracts[school]) && school ? btn('Vincular docente','attach-teacher',{class:'small'}) : ''));
 }
 
