@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Configura, genera y ajusta los horarios de tu secundaria.">
+  <title>Mi Control Directivo</title>
+  <link rel="icon" href="data:,">
+  <style>:root{color-scheme:light;--ink:#14243b;--muted:#50637a;--line:#dce5ee;--bg:#f4f7fb;--nav:#12273e;--teal:#08796e;--ice:#e9f6f4;--white:#fff;--shadow:0 2px 9px #233b5510;font-family:'Segoe UI',system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+[hidden]{display:none!important}
+*{box-sizing:border-box}body{margin:0;min-height:100vh}button,input,select{font:inherit}button,select{cursor:pointer}button:disabled{cursor:default;opacity:.48}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #268fbd;outline-offset:2px}h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,4vw,3rem);letter-spacing:-.055em;line-height:1.05}h2{font-size:1.23rem;letter-spacing:-.02em}h3{font-size:1rem}.muted{color:var(--muted)}.small-text,small{font-size:.875rem}.hint{color:var(--muted);margin-top:.5rem;line-height:1.5}.sidebar{position:fixed;inset:0 auto 0 0;width:222px;background:var(--nav);color:#fff;display:flex;flex-direction:column;padding:25px 14px;z-index:3}.brand{display:flex;align-items:center;gap:12px;padding:6px 11px 29px;font-size:1.15rem;font-weight:500;line-height:1.12}.brand strong{color:#71decf}.brand-icon{background:#08796e;color:white;padding:10px;border-radius:13px;display:grid;place-items:center}.icon{width:20px;height:20px;display:inline-block;vertical-align:middle;flex:none}.sidebar nav{display:grid;gap:5px}.sidebar nav button,.text-button{border:0;background:transparent;color:#c8d5e2;text-align:left}.sidebar nav button{width:100%;padding:11px 12px;border-radius:9px;display:flex;gap:11px;align-items:center;font-size:.93rem;font-weight:600}.sidebar nav button:hover,.sidebar nav [aria-current=page]{background:#214653;color:#fff}.sidebar nav [aria-current=page] .icon{color:#80e9d9}.side-bottom{margin-top:auto;border-top:1px solid #ffffff25;padding:14px 5px 0}.private-label{display:flex;gap:8px;align-items:center;color:#dce9f4;font-size:.8rem}.text-button{margin-top:12px;text-decoration:underline;text-underline-offset:3px;font-size:.84rem;padding:0}.workspace{margin-left:222px}.topbar{height:70px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 30px;gap:12px}.plantel,.top-actions,.actions,.filters,.inline,.pills{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.plantel{flex-wrap:nowrap;min-width:0}.plantel select{border:0;font-weight:650;min-width:0;max-width:min(46vw,460px);white-space:nowrap;text-overflow:ellipsis;padding:.4rem 1.8rem .4rem .2rem}.plantel span{height:12px;width:12px;border-radius:4px;flex:none}.avatar{width:35px;height:35px;border-radius:50%;background:#deeeeb;color:#05675d;display:grid;place-items:center;font-weight:750}.button,.icon-button{background:white;color:var(--ink);border:1px solid #cad7e4;border-radius:9px;min-height:42px;padding:8px 13px;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}.button:hover,.icon-button:hover{background:#edf4fa}.button.primary{background:var(--teal);border-color:var(--teal);color:white}.button.primary:hover{background:#07685f}.button.small{min-height:35px;font-size:.85rem}.icon-button{min-height:36px;min-width:37px;padding:5px 9px}.icon-button .icon{width:17px;height:17px}.selected{border-color:var(--teal);background:var(--ice);color:#055e55}.danger{color:#a23030}.workspace main{max-width:1600px;margin:0 auto;padding:30px}.hero{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;margin-bottom:22px}.section-tag{color:#116d64;font-weight:700;font-size:.84rem;margin-bottom:10px;display:flex;align-items:center;gap:8px}.section-tag .icon{width:17px;height:17px}.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:17px}.metric,.panel,.notice{background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow)}.metric{padding:15px 16px;display:flex;gap:13px;align-items:center;min-width:0}.metric-icon{color:#10675f;background:#e9f5f2;border-radius:9px;padding:9px;line-height:1}.metric strong{display:block;font-size:1.3rem;line-height:1.1;overflow-wrap:anywhere}.metric span:not(.metric-icon){color:var(--muted);font-size:.85rem}.panel{margin-bottom:15px;overflow:hidden}.panel-heading{padding:16px 18px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.panel-body{padding:0 18px 17px}.filters{padding:0 18px 14px}.filters label{display:grid;gap:3px;color:var(--muted);font-size:.86rem}.filters select{min-height:38px;color:var(--ink);font-size:.93rem}.schedule-wrap{overflow:auto}.schedule{border-collapse:separate;border-spacing:0;width:100%;min-width:680px;table-layout:fixed;font-size:.91rem}.schedule th,.schedule td{border-top:1px solid var(--line);border-right:1px solid var(--line);padding:7px;vertical-align:top}.schedule tr>*:last-child{border-right:0}.schedule thead th{background:#edf3f8;text-align:left;padding:11px;font-weight:700}.schedule tr>th:first-child{width:116px;background:#f8fafc;text-align:left;padding:9px 11px;font-size:.88rem}.schedule td{height:61px}.schedule .break-row th,.schedule .break-row td{background:#f1f5f9;color:#50637a;font-size:.85rem;height:34px}.lesson{display:block;width:100%;padding:6px 7px 6px 9px;text-align:left;color:#1c3049;background:color-mix(in srgb,var(--group) 12%,white);border:1px solid color-mix(in srgb,var(--group) 37%,white);border-left:4px solid var(--group);border-radius:6px;margin-bottom:3px;min-height:42px;overflow-wrap:anywhere}.lesson strong{font-size:.91rem;display:block}.lesson small{font-size:.79rem;color:#40536b;display:block}.lesson .icon{width:13px;height:13px}.slot-target{display:block;width:100%;min-height:36px;font-size:.8rem}.status{border-radius:20px;padding:5px 9px;font-size:.82rem;font-weight:700;background:#e9f0f7;color:#36516b}.status.good{background:#e7f7ee;color:#186043}.status.warn{background:#fff3d5;color:#784c16}.notice{padding:12px 16px;margin:0 0 15px;border-left:4px solid #247d9b}.notice ul{margin:.45rem 0;padding-left:1.3rem}.notice details{margin-top:.4rem}.table-scroll{overflow:auto}.data-table{width:100%;border-collapse:collapse;font-size:.93rem}.data-table th,.data-table td{text-align:left;padding:11px 14px;border-top:1px solid var(--line);white-space:nowrap}.data-table thead{background:#eff4f8}.data-table td:last-child{text-align:right}.identity{font-weight:700}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:13px}.group-card{border:1px solid var(--line);border-top:4px solid var(--group);background:color-mix(in srgb,var(--group) 8%,white);border-radius:10px;padding:13px;display:grid;gap:7px}.tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px}.empty{padding:20px 18px;color:var(--muted)}select,input{min-height:40px;border:1px solid #bdcede;border-radius:8px;padding:6px 10px;background:#fff;color:var(--ink)}select{appearance:none;padding-right:32px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23465d74' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 9px center no-repeat}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.fields label,label.field{display:grid;gap:5px;font-weight:600;font-size:.9rem}.fields label:has(input[type=checkbox]){display:flex;align-items:center}.fields input,.fields select{width:100%;min-width:0}input[type=color]{padding:3px;width:100%;min-width:55px}input[type=checkbox]{min-height:20px;width:20px;accent-color:var(--teal)}.fields .wide{grid-column:1/-1}.edit-rows{margin-top:13px;display:grid;gap:7px}.edit-row{display:grid;grid-template-columns:1.4fr .9fr .9fr auto;gap:5px;align-items:center}.edit-row>*{min-width:0;width:100%}.availability td,.availability th{padding:6px!important;text-align:center!important}.availability select{font-size:.86rem}.availability select[data-value=no]{background-color:#fff0ef}.availability select[data-value=prefer]{background-color:#e7f6ee}.dialog-head,.dialog-actions{display:flex;justify-content:space-between;align-items:center;gap:10px}.dialog-head{margin-bottom:14px}.dialog-actions{justify-content:flex-end;margin-top:15px}dialog{border:1px solid var(--line);border-radius:16px;width:min(650px,calc(100% - 22px));max-height:88dvh;overflow:auto;padding:20px;box-shadow:0 22px 90px #0f203a45;color:var(--ink)}dialog::backdrop{background:#0b21308a}#form-error{color:#9f2525;margin-top:8px}#message{position:fixed;bottom:20px;right:20px;background:#15364a;color:white;border-radius:10px;padding:13px 17px;max-width:min(400px,90vw);z-index:8;box-shadow:0 5px 17px #0003}.print-only{display:none}
+@media(max-width:1050px){.sidebar{width:177px}.workspace{margin-left:177px}.workspace main,.topbar{padding-left:18px;padding-right:18px}.hero{flex-wrap:wrap;align-items:flex-start}}
+@media(max-width:820px){.sidebar{inset:auto 0 0 0;width:auto;padding:5px 4px calc(5px + env(safe-area-inset-bottom));box-shadow:0 -5px 18px #182a3b24}.sidebar .brand,.side-bottom{display:none}.sidebar nav{display:flex;justify-content:space-around;gap:0}.sidebar nav button{flex:1;flex-direction:column;justify-content:center;gap:4px;padding:6px 2px;font-size:clamp(.61rem,1.8vw,.8rem);text-align:center}.sidebar .icon{width:18px;height:18px}.workspace{margin:0;padding-bottom:67px}.workspace main{padding:19px 12px}.topbar{height:59px;padding:0 12px}.avatar{display:none}#message{bottom:75px}.summary{gap:6px}.metric{padding:10px 6px;gap:5px}.metric strong{font-size:1rem}.metric-icon{display:none}.metric span:not(.metric-icon){font-size:.76rem}.hero{margin-bottom:14px}.panel-heading,.filters{padding-left:11px;padding-right:11px}}
+@media print{@page{size:landscape;margin:12mm}body{background:#fff}.sidebar,.topbar,.hero,.summary,.notice,.panel-heading,.filters,#message,dialog,.screen-only{display:none!important}.workspace{margin:0;padding:0}.workspace main{padding:0}.print-only{display:block}.panel{border:none;box-shadow:none;overflow:visible}.schedule-wrap{overflow:visible}.schedule{min-width:0;width:100%;font-size:10pt}.schedule tr{break-inside:avoid}.schedule .lesson{print-color-adjust:exact;-webkit-print-color-adjust:exact;color:#121c2b}.schedule .lesson strong{font-size:9pt}.schedule .lesson small{font-size:8pt}.schedule td{height:auto}.print-title{font-size:19pt;margin-bottom:10px}.schedule thead th,.schedule tr>th:first-child{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style>
+
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-icon" data-icon="calendar"></div><div>Mi Control<br><strong>Directivo</strong></div></div>
+    <nav aria-label="Navegación principal">
+      <button data-page="horario" data-icon="calendar">Horarios</button>
+      <button data-page="docentes" data-icon="users">Docentes</button>
+      <button data-page="grupos" data-icon="layers">Grupos</button>
+      <button data-page="cargas" data-icon="clipboard">Carga horaria</button>
+      <button data-page="config" data-icon="settings">Configuración</button>
+      <button data-page="bitacora" data-icon="history">Bitácora</button>
+    </nav>
+    <div class="side-bottom"><div class="private-label" data-icon="shield">Guardado en este navegador</div><button class="text-button" data-action="scope">Funciones de esta versión</button></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="plantel"><span id="school-dot"></span><select id="school-select" aria-label="Plantel y ciclo"></select></div><div class="top-actions"><button class="button small" type="button" data-action="demo">Datos de ejemplo</button><span class="avatar" aria-label="Dirección" title="Dirección">D</span></div></header>
+    <main id="main"></main>
+  </div>
+  <div id="message" role="status" aria-live="polite" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"><form id="form"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-button" type="button" data-action="close" aria-label="Cerrar">×</button></div><div id="fields"></div><div id="form-error" role="alert"></div><div class="dialog-actions"><button class="button" type="button" data-action="close">Cerrar</button><button class="button primary" id="submit">Guardar</button></div></form></dialog>
+<script id="worker-source">'use strict';
+
+function createModel(data) {
+  const index = key => Object.fromEntries(data[key].map(row => [row.id, row]));
+  const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, errors: [], invalidLoads: [], invalidTurns: new Set() };
+  const minutes = value => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
+  for (const turn of data.turns) {
+    const rows = turn.rows.map(row => ({ ...row, start: minutes(row.start), end: minutes(row.end) }));
+    model.turns[turn.id] = { ...turn, rows };
+    if (!turn.days.length || !rows.some(row => !row.break) || rows.some((row, i) => !Number.isFinite(row.start + row.end) || row.start >= row.end || (i && rows[i - 1].end > row.start))) {
+      model.errors.push(`${turn.name}: configura días y módulos con horas válidas, ordenadas y sin cruces.`);
+      model.invalidTurns.add(turn.id);
+    }
+  }
+  const quotas = new Map();
+  const occupied = new Map();
+  for (const load of data.loads) {
+    const teacher = model.teachers[load.teacher];
+    const group = model.groups[load.group];
+    const subject = model.subjects[load.subject];
+    const turn = model.turns[group?.turn];
+    const school = model.schools[turn?.school];
+    const room = model.rooms[load.room];
+    const description = `${teacher?.name ?? 'Docente'} · ${subject?.name ?? 'Materia'} · ${group?.name ?? 'Grupo'}`;
+    if (!teacher || !school || !subject || model.invalidTurns.has(turn.id) || subject.school !== school.id || (load.room && room?.school !== school.id) || (subject.type && room?.type !== subject.type)) {
+      model.errors.push(`Carga ${group?.name ?? load.group} · ${subject?.name ?? 'materia'}: revisa docente, plantel y tipo de espacio.`);
+      model.invalidLoads.push(description);
+      continue;
+    }
+    const quota = teacher.contracts[school.id];
+    const label = `${teacher.name} · ${subject.name} · ${group.name}`;
+    if (!quota || quota.teaching + quota.reserved > quota.contracted || !Number.isInteger(load.count) || load.count < 1 || ![1, 2].includes(load.block) || load.count % load.block) {
+      model.errors.push(`${label}: revisa las horas contratadas y que la carga sea compatible con el tamaño del bloque.`);
+      model.invalidLoads.push(description);
+      continue;
+    }
+    const key = `${load.teacher}|${school.id}`;
+    const entry = quotas.get(key) ?? { name: `${teacher.name} · ${school.name}`, count: 0, max: quota.teaching };
+    entry.count += load.count;
+    quotas.set(key, entry);
+    const total = occupied.get(group.id) ?? { count: 0, max: turn.days.length * turn.rows.filter(row => !row.break).length, name: group.name };
+    total.count += load.count;
+    occupied.set(group.id, total);
+    const domain = [];
+    for (const day of turn.days) {
+      for (const [rowIndex, first] of turn.rows.entries()) {
+        const rows = turn.rows.slice(rowIndex, rowIndex + load.block);
+        if (rows.length !== load.block || rows.some((row, i) => row.break || (i && rows[i - 1].end !== row.start))) continue;
+        const slots = rows.map(row => row.id);
+        const availability = slots.map(slot => teacher.availability[`${turn.id}|${day}|${slot}`] ?? 'yes');
+        const end = rows.at(-1).end;
+        if (availability.includes('no') || teacher.commitments.some(block => block.day === day && first.start < minutes(block.end) + teacher.travel && end + teacher.travel > minutes(block.start))) continue;
+        domain.push({ day, slots, row: rowIndex, start: first.start, end, preferred: availability.filter(value => value === 'prefer').length });
+      }
+    }
+    for (let ordinal = 0; ordinal < load.count / load.block; ordinal++) {
+      const id = `${load.id}:${ordinal}`;
+      model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain, size: load.block };
+    }
+    const capacity = turn.days.reduce((sum, day) => {
+      let end = -1;
+      return sum + domain.filter(slot => slot.day === day).sort((a, b) => a.end - b.end).filter(slot => {
+        if (slot.start < end) return false;
+        end = slot.end;
+        return true;
+      }).length * load.block;
+    }, 0);
+    if (load.count > capacity) model.errors.push(`${label}: necesita ${load.count} módulos y dispone de ${capacity} compatibles con su disponibilidad y sus bloques.`);
+  }
+  for (const entry of [...quotas.values(), ...occupied.values()]) {
+    if (entry.count > entry.max) model.errors.push(`${entry.name}: tiene ${entry.count} módulos asignados y admite ${entry.max}.`);
+  }
+  return model;
+}
+
+function placement(task, day, row) {
+  const slot = task?.domain.find(candidate => candidate.day === day && candidate.row === row);
+  return slot && { ...slot, id: task.id, load: task.load, school: task.school, cycle: task.cycle, turn: task.turn, teacher: task.teacher, group: task.group, subject: task.subject, room: task.room };
+}
+
+function conflict(model, candidate, sessions) {
+  const matching = sessions.filter(other => other.day === candidate.day && other.cycle === candidate.cycle && other.id !== candidate.id);
+  for (const other of matching) {
+    const gap = other.school === candidate.school ? 0 : model.teachers[candidate.teacher].travel;
+    const overlaps = candidate.start < other.end && candidate.end > other.start;
+    if (other.teacher === candidate.teacher && candidate.start < other.end + gap && candidate.end + gap > other.start) return `Cruce o traslado insuficiente para ${model.teachers[candidate.teacher].name}.`;
+    if (overlaps && other.group === candidate.group) return `El grupo ${model.groups[candidate.group].name} ya tiene clase.`;
+    if (overlaps && candidate.room && other.room === candidate.room) return `${model.rooms[candidate.room].name} ya está ocupado.`;
+  }
+  const rows = model.turns[candidate.turn].rows;
+  const slots = new Set([candidate, ...matching.filter(other => other.teacher === candidate.teacher && other.group === candidate.group)].flatMap(row => row.slots));
+  let run = 0;
+  for (const [i, row] of rows.entries()) {
+    if (i && rows[i - 1].end !== row.start) run = 0;
+    run = row.break || !slots.has(row.id) ? 0 : run + 1;
+    if (run === 3) return 'El mismo docente y grupo ocuparían tres módulos consecutivos.';
+  }
+  return '';
+}
+
+function review(model, sessions) {
+  const valid = [];
+  const errors = [];
+  for (const session of sessions) {
+    const task = model.tasks[session.id];
+    const candidate = placement(task, session.day, session.row);
+    if (!candidate || candidate.slots.join() !== session.slots.join() || candidate.start !== session.start || candidate.end !== session.end || candidate.turn !== session.turn || candidate.teacher !== session.teacher || candidate.group !== session.group || candidate.subject !== session.subject || candidate.room !== session.room || valid.some(row => row.id === session.id)) {
+      errors.push(`${task?.label ?? session.id}: la sesión ya no es compatible con la configuración.`);
+      continue;
+    }
+    const problem = conflict(model, candidate, valid);
+    if (problem) errors.push(`${task.label}: ${problem}`);
+    else valid.push({ ...candidate, locked: Boolean(session.locked) });
+  }
+  return { valid, errors };
+}
+
+function solve(data, previous = [], options = {}) {
+  const model = createModel(data);
+  const tasks = Object.values(model.tasks);
+  const fixed = review(model, previous.filter(row => row.locked));
+  let best = [];
+  if (fixed.errors.length) return { status: 'inviable', sessions: [], errors: [...model.errors, ...fixed.errors], pending: [...model.invalidLoads, ...tasks.map(task => task.label)] };
+  const prior = new Map(previous.map(row => [row.id, row]));
+  const placed = [...fixed.valid];
+  best = [...placed];
+  const ordered = tasks.filter(task => !placed.some(row => row.id === task.id));
+  const deadline = Date.now() + (options.ms ?? 2000);
+  let timedOut = false;
+  let iterations = 0;
+  const byResource = new Map();
+  const resourceKeys = row => [`${row.cycle}|${row.day}|t|${row.teacher}`, `${row.cycle}|${row.day}|g|${row.group}`, ...(row.room ? [`${row.cycle}|${row.day}|r|${row.room}`] : [])];
+  const track = row => {
+    for (const key of resourceKeys(row)) {
+      if (!byResource.has(key)) byResource.set(key, new Set());
+      byResource.get(key).add(row);
+    }
+  };
+  const push = row => { placed.push(row); track(row); };
+  const pop = () => { const row = placed.pop(); for (const key of resourceKeys(row)) byResource.get(key).delete(row); };
+  const possible = candidate => !conflict(model, candidate, [...new Set(resourceKeys(candidate).flatMap(key => [...(byResource.get(key) ?? [])]))]);
+  fixed.valid.forEach(track);
+  const domains = new Map(ordered.map(task => [task.id,task.domain.map(slot => ({...slot,id:task.id,load:task.load,school:task.school,cycle:task.cycle,turn:task.turn,teacher:task.teacher,group:task.group,subject:task.subject,room:task.room}))]));
+  const countsByGroup = new Map();
+  ordered.forEach(task=>countsByGroup.set(task.group,(countsByGroup.get(task.group) ?? 0)+task.size));
+  const weekSize = 7;
+  const weight = candidate => {
+    const old = prior.get(candidate.id);
+    let score = old?.day === candidate.day && old?.row === candidate.row ? 8 : 0;
+    score += candidate.preferred * 3;
+    for (const row of byResource.get(resourceKeys(candidate)[0]) ?? []) {
+      if (options.preference === 'spread' && row.load === candidate.load) score -= 4;
+      if (options.preference === 'days') score += 2;
+      if (options.preference === 'gaps' && Math.min(Math.abs(row.start - candidate.end), Math.abs(candidate.start - row.end)) <= 20) score += 2;
+    }
+    return score;
+  };
+  const sortCandidates = (a,b,variant=0) => weight(b) - weight(a) || (a.day + variant) % weekSize - (b.day + variant) % weekSize || (variant % 2 ? b.row - a.row : a.row - b.row);
+  function fastPass(variant) {
+    const ranked = [...ordered].sort((a,b)=>a.domain.length-b.domain.length || countsByGroup.get(b.group)-countsByGroup.get(a.group) || b.size-a.size || (variant%2 ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)));
+    for (const task of ranked) {
+      if (Date.now() >= deadline) break;
+      const candidates = domains.get(task.id).filter(possible).sort((a,b)=>sortCandidates(a,b,variant));
+      if (candidates.length) push(candidates[0]);
+    }
+    if (placed.length > best.length) best = [...placed];
+    const complete = placed.length === tasks.length;
+    while (placed.length > fixed.valid.length) pop();
+    return complete;
+  }
+  function search(remaining) {
+    if (placed.length > best.length) best = [...placed];
+    if (!remaining.length) return true;
+    if (Date.now() >= deadline || ++iterations > 200000) { timedOut = true; return false; }
+    let chosen;
+    let candidates;
+    const seen = new Set();
+    for (const task of remaining) {
+      if (seen.has(task.load)) continue;
+      seen.add(task.load);
+      const available = domains.get(task.id).filter(possible);
+      if (!available.length) return false;
+      if (!candidates || available.length < candidates.length) { chosen = task; candidates = available; }
+    }
+    const rest = remaining.filter(task => task !== chosen);
+    candidates.sort((a,b)=>sortCandidates(a,b,options.variant));
+    for (const candidate of candidates) {
+      push(candidate);
+      if (search(rest)) return true;
+      pop();
+      if (timedOut) break;
+    }
+    return false;
+  }
+  let full = false;
+  if (!model.errors.length) {
+    for (let variant = 0; !full && variant < 4 && Date.now() < deadline; variant++) full = fastPass(variant);
+    if (!full) full = search(ordered);
+  }
+  if (!full) {
+    placed.splice(0, placed.length, ...best);
+    for (const task of ordered.filter(task => !placed.some(row => row.id === task.id))) {
+      const candidate = task.domain.map(slot => placement(task, slot.day, slot.row)).find(slot => !conflict(model, slot, placed));
+      if (candidate) placed.push(candidate);
+    }
+    best = [...placed];
+  }
+  const pending = [...model.invalidLoads, ...tasks.filter(task => !best.some(row => row.id === task.id)).map(task => `${task.label} (${task.size} ${task.size === 1 ? 'módulo' : 'módulos'})`)];
+  return { status: full ? 'complete' : timedOut ? 'timeout' : 'inviable', sessions: best, pending, errors: model.errors.length ? model.errors : full || timedOut ? [] : ['La combinación de disponibilidad, carga, espacios y sesiones bloqueadas impide completar el horario. Revisa primero las sesiones pendientes.'] };
+}
+
+if (typeof importScripts === 'function') self.onmessage = ({ data }) => self.postMessage(solve(data.data, data.previous, data.options));
+</script><script>const portableWorker = URL.createObjectURL(new Blob([document.getElementById('worker-source').textContent], {type:'text/javascript'}));
+'use strict';
+
+const $ = selector => document.querySelector(selector);
+const DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+const icons = {
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4M8 15h3m3 0h2"/>',
+  users: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 014-4h4a4 4 0 014 4v2m1-16a3 3 0 010 6m2 4a4 4 0 013 4v2"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
+  clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2m-6 6h6m-6 4h6m-6 4h4"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/><circle cx="12" cy="12" r="7"/>',
+  history: '<path d="M3 12a9 9 0 119 9m0-14v5l3 2M3 6v6h6"/>',
+  shield: '<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6l-8-3Z"/><path d="m8 12 3 3 5-6"/>',
+  print: '<path d="M6 8V3h12v5m-12 8H3V8h18v8h-3M6 13h12v8H6zm11-3h1"/>',
+  play: '<path d="m8 4 12 8-12 8V4Z"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 118 0v3m-4 4v3"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
+  school: '<path d="m3 10 9-7 9 7v11H3Zm6 11v-7h6v7m-3-14v3"/>'
+};
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] ?? ''}</svg>`;
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const copy = value => structuredClone(value);
+const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
+const color = value => /^#[\da-f]{6}$/i.test(value ?? '') ? value : '#168378';
+const clock = value => `${Math.floor(value / 60)}`.padStart(2, '0') + ':' + `${value % 60}`.padStart(2, '0');
+const options = (rows, selected, label = row => row.name) => rows.map(row => `<option value="${esc(row.id)}" ${String(row.id) === String(selected) ? 'selected' : ''}>${esc(label(row))}</option>`).join('');
+const get = (key, id, source = db) => source[key].find(row => row.id === id);
+const btn = (text, action, opt = {}) => `<button type="button" class="button ${opt.class ?? ''}" data-action="${action}" ${opt.id != null ? `data-id="${esc(opt.id)}"` : ''} ${opt.disabled ? 'disabled' : ''}>${opt.icon ? icon(opt.icon) : ''}${esc(text)}</button>`;
+const table = (head, rows) => `<div class="table-scroll"><table class="data-table"><thead><tr>${head.map(cell => `<th>${esc(cell)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => '<tr>' + row.map(cell => `<td>${cell}</td>`).join('') + '</tr>').join('')}</tbody></table></div>`;
+const panel = (title, body, actions = '') => `<section class="panel"><div class="panel-heading"><h2>${esc(title)}</h2>${actions}</div>${body}</section>`;
+const empty = text => `<p class="empty">${esc(text)}</p>`;
+const input = (label, name, value = '', type = 'text', attr = 'required') => `<label>${esc(label)}<input type="${type}" name="${name}" value="${esc(value)}" ${attr}></label>`;
+const select = (label, name, rows, value, none = '') => `<label>${esc(label)}<select name="${name}" ${none ? '' : 'required'}>${none ? `<option value="">${esc(none)}</option>` : ''}${options(rows, value)}</select></label>`;
+const labeled = (heading, desc, actions = '') => `<div class="hero"><div><p class="section-tag">${icon('school')}${mode === 'demo' ? 'Planteles de demostración' : 'Planeación escolar'}</p><h1>${esc(heading)}</h1><p class="hint">${esc(desc)}</p></div><div class="actions">${actions}</div></div>`;
+const statusText = {complete:'Completo y validado', partial:'Propuesta parcial', timeout:'Tiempo agotado', inviable:'Horario inviable', draft:'Por validar'};
+
+function baseRows(shift = 0) {
+  return [420,470,520,570,590,640,690,700].map((start, i, starts) => ({ id: `m${i}`, name: ['Módulo 1','Módulo 2','Módulo 3','Receso','Módulo 4','Módulo 5','Receso','Módulo 6'][i], start: clock(start + shift), end: clock((starts[i + 1] ?? 750) + shift), break: [3,6].includes(i) }));
+}
+
+function fresh(demo = false) {
+  const emptyData = { schools: [], turns: [], rooms: [], subjects: [], groups: [], teachers: [], loads: [], sessions: [], versions: [], log: [], version: 0 };
+  if (!demo) return emptyData;
+  const schools = [{ id:'norte', name:'Secundaria Horizonte', cycle:'2026–2027', color:'#08796e' }, { id:'sur', name:'Secundaria Mirador', cycle:'2026–2027', color:'#6355a8' }];
+  const turns = [{ id:'tm', school:'norte', name:'Matutino', days:[0,1,2,3,4], rows:baseRows() }, { id:'tv', school:'norte', name:'Vespertino', days:[0,1,2,3,4], rows:baseRows(420) }, { id:'ts', school:'sur', name:'Matutino', days:[0,1,2,3,4], rows:baseRows(15) }];
+  const groups = [['g1','1.º A','tm','#218885'],['g2','1.º B','tm','#6b55aa'],['g3','2.º A','tv','#ad651d'],['g4','2.º B','ts','#3c77a8']].map(([id,name,turn,color]) => ({id,name,turn,color}));
+  const subjects = [['s1','Tecnología','norte','Taller'],['s2','Matemáticas','norte',''],['s3','Español','norte',''],['s4','Ciencias','norte',''],['s5','Tecnología','sur','Taller']].map(([id,name,school,type]) => ({id,name,school,type}));
+  const rooms = [{id:'r1',school:'norte',name:'Taller de tecnología',type:'Taller'}, {id:'r2',school:'sur',name:'Taller 1',type:'Taller'}];
+  const contract = (teaching, reserved = 2) => ({ teaching, reserved, contracted:teaching + reserved });
+  const teachers = [
+    {id:'t1',name:'Elena Vargas',travel:25,contracts:{norte:contract(8),sur:contract(4)},availability:{'tm|0|m0':'no','tm|2|m4':'prefer','tm|2|m5':'prefer'},commitments:[]},
+    {id:'t2',name:'Daniel Ríos',travel:0,contracts:{norte:contract(14)},availability:{'tm|1|m1':'prefer'},commitments:[]},
+    {id:'t3',name:'Mariana Soto',travel:0,contracts:{norte:contract(14)},availability:{},commitments:[]},
+    {id:'t4',name:'Andrés Luna',travel:0,contracts:{norte:contract(12)},availability:{},commitments:[]}
+  ];
+  const loads = [['t1','s1','g1',4,2,'r1'],['t1','s1','g2',4,2,'r1'],['t2','s2','g1',5,1,''],['t2','s2','g2',5,1,''],['t3','s3','g1',5,1,''],['t3','s3','g2',5,1,''],['t4','s4','g1',4,1,''],['t4','s4','g2',4,1,''],['t2','s2','g3',4,1,''],['t3','s3','g3',4,1,''],['t1','s5','g4',4,2,'r2']].map(([teacher,subject,group,count,block,room], i) => ({id:`l${i}`,teacher,subject,group,count,block,room}));
+  return { ...emptyData, schools, turns, rooms, subjects, groups, teachers, loads };
+}
+
+const key = name => `mi-control-directivo-v1:${name}`;
+let mode = localStorage.getItem(key('mode')) ?? 'demo';
+const read = name => { try { return JSON.parse(localStorage.getItem(key(name))) ?? fresh(name === 'demo'); } catch { return fresh(name === 'demo'); } };
+let db = read(mode);
+let page = 'horario', cfg = 'schools', school = db.schools[0]?.id, turn = '', view = 'group', item = '', version = 'draft', preference = 'spread';
+let result, worker, messageTimer, editor, move, drag, openRevision;
+let history = [], future = [];
+const model = () => createModel(db);
+const schoolTurns = (source = db, id = school) => source.turns.filter(row => row.school === id);
+const schoolGroups = (source = db) => source.groups.filter(row => schoolTurns(source).some(t => t.id === row.turn));
+const schoolTeachers = () => db.teachers.filter(row => row.contracts[school]);
+const schoolRows = key => db[key].filter(row => row.school === school);
+
+function notify(text) {
+  clearTimeout(messageTimer);
+  $('#message').textContent = text;
+  $('#message').hidden = false;
+  messageTimer = setTimeout(() => { $('#message').hidden = true; }, 5500);
+}
+
+function save(event) {
+  const latest = read(mode);
+  if (latest.version !== db.version) {
+    db = latest;
+    result = undefined;
+    history = []; future = []; move = undefined;
+    render();
+    throw new Error('Otra pestaña guardó cambios. Vuelve a abrir la edición con los datos actualizados.');
+  }
+  if (event) db.log.unshift({ at:new Date().toISOString(), event });
+  db.version++;
+  try { localStorage.setItem(key(mode), JSON.stringify(db)); }
+  catch { db = latest; throw new Error('El navegador no pudo guardar los cambios.'); }
+}
+
+function changed(event) {
+  if (worker) stopWorker();
+  result = undefined;
+  history = []; future = []; move = undefined;
+  save(event);
+  render();
+}
+
+function stopWorker() { worker?.terminate(); worker = undefined; }
+
+function generate() {
+  if (worker) { stopWorker(); render(); notify('Generación cancelada.'); return; }
+  if (!db.loads.length) { notify('Registra la carga horaria antes de generar.'); return; }
+  const revision = db.version;
+  const active = new Worker(portableWorker);
+  worker = active;
+  render();
+  active.onmessage = ({data}) => {
+    if (worker !== active) return;
+    stopWorker();
+    if (revision !== db.version) { render(); return; }
+    result = data;
+    if (data.status === 'complete') {
+      try { setSessions(data.sessions, 'Generó un horario completo'); } catch (error) { notify(error.message); }
+    }
+    render();
+  };
+  active.onerror = () => { stopWorker(); render(); notify('No se pudo iniciar el motor de horarios.'); };
+  active.postMessage({data:db,previous:db.sessions,options:{ms:3600,preference}});
+}
+
+function setSessions(sessions, event, remember = true) {
+  if (remember) { history.push(copy(db.sessions)); future = []; }
+  db.sessions = sessions;
+  save(event);
+  move = undefined;
+  render();
+}
+
+function scheduleSource() {
+  return version === 'draft' ? { data:db, sessions:db.sessions, label:'Borrador' } : db.versions.find(row => row.id === version) ?? { data:db, sessions:db.sessions, label:'Borrador' };
+}
+
+function renderSchedule() {
+  const snap = scheduleSource();
+  const source = snap.data;
+  const turns = schoolTurns(source);
+  if (!turns.some(row => row.id === turn)) turn = turns[0]?.id ?? '';
+  const currentTurn = get('turns', turn, source);
+  const lists = {group:source.groups.filter(row => row.turn === turn),teacher:source.teachers.filter(row => row.contracts[school]),space:source.rooms.filter(row => row.school === school),school:[]};
+  const list = lists[view];
+  if (!list.some(row => row.id === item)) item = list[0]?.id ?? '';
+  const versions = db.versions.filter(row => row.school === school);
+  const draft = version === 'draft';
+  const activeCycle = get('schools',school,source)?.cycle;
+  const dataModel = model();
+  const reviewed = review(dataModel, db.sessions);
+  const schoolTasks = Object.values(dataModel.tasks).filter(task => task.school === school);
+  const schoolSessions = snap.sessions.filter(row => row.school === school);
+  const errors = draft ? [...dataModel.errors, ...reviewed.errors] : [];
+  const complete = draft ? schoolTasks.length > 0 && errors.length === 0 && schoolTasks.every(task => reviewed.valid.some(row => row.id === task.id)) : true;
+  const filtered = schoolSessions.filter(row => row.turn === turn && (view === 'school' || (view === 'space' ? row.room : row[view]) === item));
+  const selected = get('schools',school,source);
+  const caption = view === 'school' ? 'Horario general' : (list.find(row => row.id === item)?.name ?? 'Sin registros');
+  const metric = (sym, value, label) => `<div class="metric"><span class="metric-icon">${icon(sym)}</span><div><strong>${value}</strong><span>${label}</span></div></div>`;
+  const total = schoolTasks.reduce((sum, task) => sum + task.size, 0);
+  const assigned = schoolSessions.reduce((sum, task) => sum + task.slots.length, 0);
+  const actions = btn('Imprimir / PDF','print',{icon:'print',disabled:!currentTurn || !filtered.length || !!move}) + (draft ? btn(worker ? 'Cancelar generación' : 'Generar horario','generate',{icon:'play',class:'primary',disabled:!db.loads.length}) : btn('Duplicar como borrador','duplicate',{class:'primary'}));
+  const heading = labeled('Horarios escolares', 'Genera, revisa y ajusta la semana de cada grupo y docente.', actions);
+  if (!selected) return heading + panel('Configura tu primer plantel', `<div class="panel-body"><p class="hint">Agrega una escuela y su turno para empezar a registrar grupos y docentes.</p></div>`, btn('Agregar escuela','edit-schools',{class:'primary'}));
+  const filters = `<div class="filters screen-only"><label>Turno<select id="turn-filter">${options(turns,turn)}</select></label><label>Consultar por<select id="view-filter">${options([{id:'group',name:'Grupo'},{id:'teacher',name:'Docente'},{id:'space',name:'Espacio'},{id:'school',name:'Plantel'}],view)}</select></label>${list.length ? `<label>${{group:'Grupo',teacher:'Docente',space:'Espacio'}[view]}<select id="item-filter">${options(list,item)}</select></label>` : ''}<label>Versión<select id="version-filter">${options([{id:'draft',label:'Borrador'},...versions],version,row=>row.label)}</select></label>${draft ? `<label>Preferencia<select id="preference">${options([{id:'spread',name:'Repartir sesiones'},{id:'gaps',name:'Reducir huecos'},{id:'days',name:'Concentrar días'}],preference)}</select></label>`:''}</div>`;
+  const showStatus = worker ? 'Generando…' : complete ? statusText.complete : result && result.status !== 'complete' && draft ? statusText[result.status] : statusText.draft;
+  const badge = `<span class="status ${complete ? 'good' : errors.length || result?.pending?.length ? 'warn' : ''}">${showStatus}</span>`;
+  const buttons = `<div class="actions">${badge}${draft ? btn('Validar','validate',{class:'small',disabled:!!worker}) + btn('Publicar versión','publish',{class:'small',disabled:!complete || !!worker}) + btn('Deshacer','undo',{class:'small',disabled:!history.length || !!worker}) + btn('Rehacer','redo',{class:'small',disabled:!future.length || !!worker}) : ''}</div>`;
+  const summary = `<div class="summary">${metric('layers',schoolGroups(source).length,'Grupos del plantel')}${metric('users',source.teachers.filter(row => row.contracts[school]).length,'Docentes del plantel')}${metric('clipboard',draft ? `${assigned} / ${total}` : assigned,'Módulos programados')}</div>`;
+  const notices = [];
+  if (worker) notices.push('<div class="notice" role="status">Buscando un horario compatible con la carga y las restricciones…</div>');
+  if (draft && result && (result.errors.length || result.pending.length)) notices.push(`<div class="notice"><strong>${statusText[result.status]}</strong>${result.errors.length ? `<ul>${result.errors.map(error=>`<li>${esc(error)}</li>`).join('')}</ul>` : ''}${result.pending.length ? `<details open><summary>${result.pending.length} sesiones pendientes</summary><ul>${result.pending.map(error=>`<li>${esc(error)}</li>`).join('')}</ul></details>`:''}${result.status !== 'complete' && result.sessions.length && !result.errors.some(error => error.includes('admite')) ? btn('Usar propuesta parcial','use-partial',{class:'small',disabled:!!worker}) : ''}</div>`);
+  if (move) notices.push(`<div class="notice"><strong>${move.swap ? 'Intercambiar sesión' : 'Mover sesión'}</strong><p class="hint">${move.swap ? 'Selecciona otra sesión en la cuadrícula.' : 'Selecciona un módulo de destino. Los destinos compatibles aparecen señalados.'}</p>${btn('Cancelar selección','cancel-move',{class:'small'})}</div>`);
+  const metadata = `<div class="print-only"><h1 class="print-title">${esc(selected.name)} · ${esc(caption)}</h1><p>${esc(activeCycle)} · ${esc(currentTurn?.name ?? '')} · ${esc(snap.label)}${snap.date ? ` · Vigente desde ${esc(snap.date)}` : ''}</p></div>`;
+  return heading + summary + notices.join('') + panel('Cuadrícula semanal', filters + metadata + (currentTurn ? drawGrid(source, currentTurn, filtered, draft) : empty('Agrega un turno en Configuración.')), buttons);
+}
+
+function drawGrid(source, currentTurn, sessions, editable) {
+  const tableHead = `<thead><tr><th scope="col">Módulo / hora</th>${currentTurn.days.map(day=>`<th scope="col">${DAYS[day]}</th>`).join('')}</tr></thead>`;
+  const m = move ? model() : undefined;
+  const moving = move && db.sessions.find(row => row.id === move.id);
+  const cards = session => {
+    const teacher = get('teachers',session.teacher,source), group = get('groups',session.group,source), subject = get('subjects',session.subject,source);
+    const title = subject?.name ?? 'Materia';
+    const meta = `${view === 'group' ? teacher?.name ?? '' : `${group?.name ?? ''} · ${teacher?.name ?? ''}`}${session.room ? ` · ${get('rooms',session.room,source)?.name ?? ''}` : ''}`;
+    const tag = editable ? 'button' : 'div';
+    const attrs = editable ? `type="button" data-action="session" data-id="${esc(session.id)}" draggable="${!session.locked && !worker}" ${worker ? 'disabled' : ''}` : '';
+    return `<${tag} ${attrs} class="lesson" style="--group:${color(group?.color)}"><strong>${esc(title)} ${session.locked ? `<span title="Sesión bloqueada">${icon('lock')}</span>` : ''}</strong><small>${esc(meta)}</small></${tag}>`;
+  };
+  const rows = currentTurn.rows.map((row, idx) => {
+    const header = `<th scope="row">${esc(row.name)}<br><small class="muted">${row.start}–${row.end}</small></th>`;
+    if (row.break) return `<tr class="break-row">${header}<td colspan="${currentTurn.days.length}">Receso</td></tr>`;
+    return `<tr>${header}${currentTurn.days.map(day => {
+      const here = sessions.filter(s => s.day === day && s.slots.includes(row.id));
+      const target = moving && !move.swap && moving.turn === currentTurn.id ? placement(m.tasks[moving.id],day,idx) : null;
+      const canMove = target && !conflict(m,target,db.sessions);
+      return `<td data-day="${day}" data-row="${idx}">${here.map(cards).join('')}${canMove ? `<button type="button" class="button selected slot-target screen-only" data-action="place" data-day="${day}" data-row="${idx}" aria-label="Mover a ${DAYS[day]} a las ${row.start}">Mover aquí</button>` : ''}</td>`;
+    }).join('')}</tr>`;
+  }).join('');
+  return `<div class="schedule-wrap" tabindex="0" aria-label="Cuadrícula semanal desplazable"><table class="schedule">${tableHead}<tbody>${rows}</tbody></table></div>`;
+}
+
+const groupName = row => `${row.name} · ${get('turns',row.turn)?.name ?? ''}`;
+
+function renderConfig() {
+  const tabs = [['schools','Escuelas y ciclos'],['turns','Turnos y módulos'],['subjects','Materias'],['rooms','Espacios']];
+  const rows = cfg === 'schools' ? db.schools : schoolRows(cfg);
+  const heads = {schools:['Plantel','Ciclo escolar','Color'],turns:['Turno','Días','Módulos / recesos'],subjects:['Materia','Espacio requerido'],rooms:['Espacio','Tipo']};
+  const fields = row => {
+    if (cfg === 'schools') return [esc(row.name),esc(row.cycle),`<span class="status" style="border-left:7px solid ${color(row.color)}">${esc(row.color)}</span>`];
+    if (cfg === 'turns') return [esc(row.name),esc(row.days.map(day => DAYS[day]).join(', ')),`${row.rows.filter(slot=>!slot.break).length} / ${row.rows.filter(slot=>slot.break).length}`];
+    return [esc(row.name),esc(row.type || 'Cualquier tipo')];
+  };
+  return labeled('Configuración','Organiza los planteles, ciclos, turnos y espacios del horario.',btn('Funciones de esta versión','scope',{class:'small'})) + `<div class="tabs">${tabs.map(([id,name])=>btn(name,'cfg',{id,class:cfg===id?'selected':''})).join('')}</div>` + panel(tabs.find(([id])=>id===cfg)[1],rows.length ? table([...heads[cfg],'Acciones'], rows.map(row => [...fields(row),btn('Editar',`edit-${cfg}`,{id:row.id,class:'small'})])) : empty('Todavía no hay registros en esta sección.'),btn('Agregar',`edit-${cfg}`,{class:'primary',disabled:cfg!=='schools'&&!school}));
+}
+
+function renderGroups() {
+  const rows = schoolGroups();
+  const body = `<div class="panel-body cards">${rows.map(row => `<article class="group-card" style="--group:${color(row.color)}"><h3>${esc(row.name)}</h3><p class="small-text muted">${esc(get('turns',row.turn)?.name)}</p><div>${btn('Editar','edit-groups',{id:row.id,class:'small'})}</div></article>`).join('')}</div>`;
+  return labeled('Grupos','Los colores de cada grupo también se muestran en el horario.') + panel('Grupos del plantel',rows.length ? body : empty('Registra un turno y agrega el primer grupo.'),btn('Agregar grupo','edit-groups',{class:'primary',disabled:!schoolTurns().length}));
+}
+
+function renderTeachers() {
+  const rows = schoolTeachers();
+  return labeled('Docentes','Registra horas, disponibilidad semanal y compromisos en otros planteles.') + panel('Personal docente',rows.length ? table(['Docente','Contratados','Frente a grupo','Reservados','Acciones'],rows.map(row => {
+    const quota = row.contracts[school];
+    return [esc(row.name),quota.contracted,quota.teaching,quota.reserved,`<div class="inline">${btn('Editar','edit-teachers',{id:row.id,class:'small'})}${btn('Disponibilidad','availability',{id:row.id,class:'small'})}</div>`];
+  })) : empty('Agrega un docente o vincula a alguien registrado en otro plantel.'),btn('Agregar docente','edit-teachers',{class:'primary',disabled:!school}) + (db.teachers.some(row=>!row.contracts[school]) && school ? btn('Vincular docente','attach-teacher',{class:'small'}) : ''));
+}
+
+let loadView = 'group', loadItem = '';
+function renderLoads() {
+  const groups = schoolGroups(), teachers = schoolTeachers();
+  const list = loadView === 'group' ? groups : teachers;
+  const loads = db.loads.filter(row => groups.some(group => group.id === row.group) && (!loadItem || row[loadView] === loadItem));
+  const filter = `<div class="filters"><label>Organizar por<select id="load-view"><option value="group" ${loadView==='group'?'selected':''}>Grupo</option><option value="teacher" ${loadView==='teacher'?'selected':''}>Docente</option></select></label><label>Mostrar<select id="load-item"><option value="">Todos</option>${options(list,loadItem)}</select></label></div>`;
+  const rows = loads.map(row => [esc(get('teachers',row.teacher)?.name),esc(get('subjects',row.subject)?.name),esc(groupName(get('groups',row.group))),row.count,row.block,esc(get('rooms',row.room)?.name ?? '—'),btn('Editar','edit-loads',{id:row.id,class:'small'})]);
+  return labeled('Carga horaria','Asigna materias, docentes y módulos semanales. Las horas de contrato se capturan en módulos.') + panel('Matriz de asignaciones',filter + (loads.length ? table(['Docente','Materia','Grupo','Módulos','Bloque','Espacio','Acciones'],rows) : empty('Agrega grupos, materias y docentes para registrar asignaciones.')),btn('Agregar asignación','edit-loads',{class:'primary',disabled:!groups.length||!teachers.length||!schoolRows('subjects').length}));
+}
+
+function renderLog() {
+  const logs = db.log.slice(0,100).map(entry => [esc(new Date(entry.at).toLocaleString('es-MX')),esc(entry.event)]);
+  const versions = db.versions.filter(row=>row.school===school);
+  return labeled('Bitácora','Consulta los cambios y las versiones publicadas en este navegador.') + panel('Versiones del plantel',versions.length ? table(['Versión','Vigente desde','Acciones'],versions.map(row => [esc(row.label),esc(row.date),btn('Consultar','open-version',{id:row.id,class:'small'})])) : empty('Aún no hay versiones publicadas.')) + panel('Actividad reciente',logs.length ? table(['Fecha y hora','Cambio'],logs) : empty('Aún no se han registrado cambios.'));
+}
+
+function render() {
+  if (!get('schools',school)) school = db.schools[0]?.id;
+  $('#school-select').innerHTML = db.schools.length ? options(db.schools,school,row=>`${row.name} · ${row.cycle}`) : '<option>Sin plantel configurado</option>';
+  $('#school-select').disabled = !db.schools.length;
+  $('#school-dot').style.background = color(get('schools',school)?.color);
+  $('[data-action=demo]').textContent = mode === 'demo' ? 'Ir a mis escuelas' : 'Ver demostración';
+  document.querySelectorAll('[data-page]').forEach(node=>node.setAttribute('aria-current',node.dataset.page===page?'page':'false'));
+  $('#main').innerHTML = ({horario:renderSchedule,docentes:renderTeachers,grupos:renderGroups,cargas:renderLoads,config:renderConfig,bitacora:renderLog})[page]();
+}
+
+function modal(title, body, saveHandler, label = 'Guardar') {
+  editor = saveHandler;
+  openRevision = db.version;
+  $('#dialog-title').textContent = title;
+  $('#fields').innerHTML = body;
+  $('#form-error').textContent = '';
+  $('#submit').hidden = !saveHandler;
+  $('#submit').textContent = label;
+  if (!$('#dialog').open) $('#dialog').showModal();
+}
+
+const fields = html => `<div class="fields">${html}</div>`;
+const number = (label, name, value, min = 0, max = 200) => input(label,name,value,'number',`required min="${min}" max="${max}" step="1"`);
+const types = ['Aula','Laboratorio','Taller'].map(name=>({name,id:name}));
+const removeButton = (kind,row) => row ? `<p class="hint">${btn('Eliminar registro','delete',{id:`${kind}|${row.id}`,class:'small danger'})}</p>` : '';
+const editRow = row => `<div class="edit-row" data-slot="${esc(row.id)}"><input name="row-name" aria-label="Nombre de módulo o receso" value="${esc(row.name)}" required><input name="row-start" aria-label="Hora de inicio" type="time" value="${esc(row.start)}" required><input name="row-end" aria-label="Hora de fin" type="time" value="${esc(row.end)}" required><div class="inline"><label class="small-text"><input name="row-break" type="checkbox" ${row.break?'checked':''}> Receso</label>${btn('Quitar','remove-row',{class:'small'})}</div></div>`;
+
+function edit(kind,id) {
+  const row = get(kind,id);
+  const quota = row?.contracts?.[school];
+  const labels = {schools:'escuela y ciclo',turns:'turno',subjects:'materia',rooms:'espacio',groups:'grupo',teachers:'docente',loads:'asignación'};
+  const content = {
+    schools: () => fields(input('Nombre del plantel','name',row?.name)+input('Ciclo escolar','cycle',row?.cycle ?? '2026–2027')+input('Color del plantel','color',color(row?.color),'color')),
+    turns: () => fields(input('Nombre del turno','name',row?.name ?? 'Matutino')+`<div class="wide pills">${DAYS.map((day,i)=>`<label><input type="checkbox" name="days" value="${i}" ${(row?.days ?? [0,1,2,3,4]).includes(i)?'checked':''}>${day}</label>`).join('')}</div>`) + `<div class="edit-rows" id="edit-rows">${(row?.rows ?? baseRows()).map(editRow).join('')}</div><p class="hint">${btn('Agregar módulo o receso','add-row',{class:'small'})}</p>`,
+    subjects: () => fields(input('Nombre de la materia','name',row?.name)+select('Tipo de espacio requerido','type',types,row?.type,'Cualquier tipo')),
+    rooms: () => fields(input('Nombre del espacio','name',row?.name)+select('Tipo de espacio','type',types,row?.type)),
+    groups: () => fields(input('Grado y grupo','name',row?.name ?? '', 'text','required placeholder="1.º A"')+select('Turno','turn',schoolTurns(),row?.turn)+input('Color del grupo','color',color(row?.color),'color')),
+    teachers: () => fields(input('Nombre completo','name',row?.name)+number('Módulos contratados','contracted',quota?.contracted ?? 0)+number('Módulos frente a grupo','teaching',quota?.teaching ?? 0)+number('Módulos reservados','reserved',quota?.reserved ?? 0)+number('Traslado entre planteles (minutos)','travel',row?.travel ?? 0,0,240)),
+    loads: () => fields(select('Docente','teacher',schoolTeachers(),row?.teacher)+select('Materia','subject',schoolRows('subjects'),row?.subject)+select('Grupo','group',schoolGroups().map(group=>({...group,name:groupName(group)})),row?.group)+number('Módulos semanales','count',row?.count ?? 1,1,100)+select('Duración del bloque','block',[{id:1,name:'1 módulo'},{id:2,name:'2 módulos contiguos'}],row?.block)+select('Espacio reservado','room',schoolRows('rooms'),row?.room,'Sin espacio reservado'))
+  };
+  modal(`${row ? 'Editar' : 'Agregar'} ${labels[kind]}`, content[kind]() + removeButton(kind,row), form => {
+    const values = Object.fromEntries(form);
+    const record = row ? copy(row) : { id:uid() };
+    if (values.name != null) { record.name = values.name.trim(); if (!record.name) throw new Error('Escribe un nombre.'); }
+    if (kind === 'schools') {
+      Object.assign(record,{cycle:values.cycle.trim().replace(/\s*[-–—]\s*/g,'–'),color:color(values.color)});
+      if (!record.cycle || db.schools.some(entry=>entry.id!==record.id&&entry.name.toLowerCase()===record.name.toLowerCase()&&entry.cycle===record.cycle)) throw new Error('Escribe un ciclo y verifica que no exista el mismo plantel en ese ciclo.');
+    }
+    if (['turns','subjects','rooms'].includes(kind)) record.school = row?.school ?? school;
+    if (kind === 'turns') {
+      record.days = form.getAll('days').map(Number);
+      record.rows = Array.from(document.querySelectorAll('[data-slot]'), el=>({id:el.dataset.slot,name:el.querySelector('[name=row-name]').value.trim(),start:el.querySelector('[name=row-start]').value,end:el.querySelector('[name=row-end]').value,break:el.querySelector('[name=row-break]').checked}));
+      if (!record.days.length || !record.rows.some(slot=>!slot.break) || record.rows.some((slot,i)=>!slot.name||slot.start>=slot.end||(i&&record.rows[i-1].end>slot.start))) throw new Error('Selecciona días y escribe módulos y recesos con horas consecutivas o separadas, ordenadas y sin traslapes.');
+    }
+    if (kind === 'subjects' || kind === 'rooms') record.type = values.type;
+    if (kind === 'groups') Object.assign(record,{turn:values.turn,color:color(values.color)});
+    if (kind === 'teachers') {
+      const contracted = Number(values.contracted), teaching = Number(values.teaching), reserved = Number(values.reserved);
+      if (teaching + reserved > contracted) throw new Error('Frente a grupo y reservados exceden los módulos contratados.');
+      Object.assign(record,{travel:Number(values.travel),contracts:{...record.contracts,[school]:{contracted,teaching,reserved}},availability:record.availability??{},commitments:record.commitments??[]});
+    }
+    if (kind === 'loads') {
+      const count = Number(values.count), block = Number(values.block), subject = get('subjects',values.subject), room = get('rooms',values.room);
+      if (count % block) throw new Error('Los módulos semanales deben ser divisibles entre la duración del bloque.');
+      if (subject?.type && room?.type !== subject.type) throw new Error(`Selecciona un espacio de tipo ${subject.type}.`);
+      if (db.loads.some(load=>load.id!==record.id&&load.teacher===values.teacher&&load.group===values.group&&load.subject===values.subject)) throw new Error('La asignación ya existe. Edita su carga semanal.');
+      Object.assign(record,{teacher:values.teacher,subject:values.subject,group:values.group,room:values.room,count,block});
+    }
+    const duplicate = ['turns','rooms','subjects','groups'].includes(kind) && db[kind].some(entry=>entry.id!==record.id&&entry.school===record.school&&entry.turn===record.turn&&entry.name.toLowerCase()===record.name.toLowerCase());
+    if (duplicate) throw new Error('Ya existe un registro con ese nombre en este plantel o turno.');
+    if (row) db[kind][db[kind].indexOf(row)] = record;
+    else db[kind].push(record);
+    if (kind === 'schools' && !row) { school = record.id; page = 'config'; }
+    changed(`${row ? 'Editó' : 'Registró'} ${labels[kind]} · ${record.name ?? get('subjects',record.subject)?.name}`);
+  });
+}
+
+function remove(kind,id) {
+  const row = get(kind,id);
+  const used = ({schools:()=>db.turns.some(t=>t.school===id)||db.subjects.some(s=>s.school===id)||db.rooms.some(r=>r.school===id)||db.teachers.some(t=>t.contracts[id])||db.versions.some(v=>v.school===id),turns:()=>db.groups.some(g=>g.turn===id),teachers:()=>db.loads.some(l=>l.teacher===id),groups:()=>db.loads.some(l=>l.group===id),subjects:()=>db.loads.some(l=>l.subject===id),rooms:()=>db.loads.some(l=>l.room===id),loads:()=>db.sessions.some(s=>s.load===id&&s.locked)})[kind]();
+  if (used) { $('#form-error').textContent = 'El registro está en uso. Quita sus asignaciones o desbloquea las sesiones vinculadas antes de borrarlo.'; return; }
+  modal('Eliminar registro', `<p>Se eliminará ${esc(row.name ?? get('subjects',row.subject)?.name)} de la configuración actual.</p>`,()=>{
+    db[kind] = db[kind].filter(entry=>entry.id!==id);
+    if (kind === 'loads') db.sessions = db.sessions.filter(entry=>entry.load!==id);
+    changed(`Eliminó ${row.name ?? 'una asignación'}`);
+  },'Eliminar');
+}
+
+function attachTeacher() {
+  modal('Vincular docente al plantel',fields(select('Docente','teacher',db.teachers.filter(row=>!row.contracts[school]))+number('Módulos contratados','contracted',0)+number('Módulos frente a grupo','teaching',0)+number('Módulos reservados','reserved',0)),form=>{
+    const teacher = get('teachers',form.get('teacher'));
+    const contracted = Number(form.get('contracted')), teaching = Number(form.get('teaching')), reserved = Number(form.get('reserved'));
+    if (teaching + reserved > contracted) throw new Error('Frente a grupo y reservados exceden los módulos contratados.');
+    teacher.contracts[school] = {contracted,teaching,reserved};
+    changed(`Vinculó a ${teacher.name} al plantel`);
+  });
+}
+
+let availabilityDraft;
+function availability(id, choose) {
+  const teacher = get('teachers',id);
+  const turns = schoolTurns();
+  const selected = turns.find(entry=>entry.id===choose) ?? turns[0];
+  const data = availabilityDraft ??= copy(teacher);
+  const choices = [{id:'yes',name:'Disponible'},{id:'prefer',name:'Preferido'},{id:'no',name:'No disponible'}];
+  const dayOptions = selected?.days.map(day=>({id:day,name:DAYS[day]})) ?? [];
+  const matrix = selected ? `<div class="schedule-wrap"><table class="schedule availability"><thead><tr><th>Módulo</th>${dayOptions.map(day=>`<th>${day.name}</th>`).join('')}</tr></thead><tbody>${selected.rows.filter(row=>!row.break).map(row=>`<tr><th>${esc(row.name)}<br><small>${row.start}–${row.end}</small></th>${dayOptions.map(day=>{
+    const field = `${selected.id}|${day.id}|${row.id}`;
+    const value = data.availability[field] ?? 'yes';
+    return `<td><select aria-label="${day.name} · ${esc(row.name)}" data-availability="${esc(field)}" data-value="${value}">${options(choices,value)}</select></td>`;
+  }).join('')}</tr>`).join('')}</tbody></table></div>` : empty('Configura un turno para mostrar la disponibilidad semanal.');
+  const row = (block,i) => `<div class="edit-row"><select data-commit-index="${i}" data-field="day" aria-label="Día del compromiso">${options(DAYS.map((name,id)=>({id,name})),block.day)}</select><input required aria-label="Inicio del compromiso" type="time" data-commit-index="${i}" data-field="start" value="${esc(block.start)}"><input required aria-label="Fin del compromiso" type="time" data-commit-index="${i}" data-field="end" value="${esc(block.end)}">${btn('Quitar','remove-commit',{id:i,class:'small'})}</div>`;
+  const tools = selected ? `<div class="fields">${select('Turno del plantel','availability-turn',turns,selected.id)}<div class="wide inline">${select('Copiar desde','from-day',dayOptions)}${select('Copiar hacia','to-day',dayOptions,dayOptions[1]?.id)}${btn('Copiar día','copy-day',{id:`${id}|${selected.id}`,class:'small'})}</div></div>` : '';
+  modal(`Disponibilidad · ${teacher.name}`,`${tools}${matrix}<div class="edit-rows"><h3>Compromisos en otros planteles</h3>${data.commitments.map(row).join('')}<div>${btn('Agregar compromiso','add-commit',{id:`${id}|${selected?.id??''}`,class:'small'})}</div></div>`,()=>{
+    if (data.commitments.some(block=>!block.start||!block.end||block.start>=block.end)) throw new Error('Revisa las horas de inicio y fin de los compromisos.');
+    teacher.availability = data.availability;
+    teacher.commitments = data.commitments;
+    changed(`Actualizó la disponibilidad de ${teacher.name}`);
+    availabilityDraft = undefined;
+  });
+  $('#fields').dataset.teacher = id;
+  $('#fields').dataset.turn = selected?.id ?? '';
+}
+
+function validateDraft() {
+  const m = model(), reviewResult = review(m,db.sessions);
+  const pending = Object.values(m.tasks).filter(task=>!reviewResult.valid.some(row=>row.id===task.id)).map(task=>task.label);
+  const errors = [...m.errors,...reviewResult.errors];
+  result = {status:errors.length||pending.length?'partial':'complete',pending,errors,sessions:[]};
+  if (!errors.length && !pending.length) notify('Horario validado. Todas las asignaciones registradas están programadas.');
+  render();
+}
+
+function editSession(id) {
+  if (worker) return;
+  const row = db.sessions.find(entry=>entry.id===id);
+  if (!row) return;
+  if (move?.swap && move.id!==id) { relocate(move.id,row.day,row.row,id); return; }
+  const task = model().tasks[id];
+  modal('Editar sesión',`<p class="hint">${esc(task?.label ?? get('subjects',row.subject)?.name)} · ${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}</p><div class="actions hint">${btn(row.locked?'Desbloquear':'Bloquear','lock',{id})}${btn('Mover a…','move',{id,disabled:row.locked})}${btn('Intercambiar…','swap',{id,disabled:row.locked})}</div>`);
+}
+
+function relocate(id,day,row,swapId) {
+  const source = db.sessions.find(entry=>entry.id===id);
+  const other = db.sessions.find(entry=>entry.id===swapId);
+  const m = model();
+  const a = placement(m.tasks[id],day,row);
+  const b = other && placement(m.tasks[swapId],source.day,source.row);
+  if (!source || source.locked || !a || (other && (!b || other.locked || other.turn!==source.turn))) { notify('El destino no admite este bloque o una de las sesiones está bloqueada.'); return; }
+  const rest = db.sessions.filter(entry=>entry.id!==id && entry.id!==swapId);
+  const reason = conflict(m,a,rest) || (b && conflict(m,b,[...rest,a]));
+  if (reason) { notify(reason); return; }
+  const sessions = [...rest,a,...(b?[b]:[])];
+  result = undefined;
+  setSessions(sessions,`${b?'Intercambió':'Movió'} ${m.tasks[id].label} a ${DAYS[day]} ${clock(a.start)}`);
+}
+
+function publish() {
+  const m = model(), checked = review(m,db.sessions);
+  const scheduled = checked.valid.filter(row=>row.school===school);
+  const tasks = Object.values(m.tasks).filter(task=>task.school===school);
+  if (!tasks.length || m.errors.length || checked.errors.length || tasks.length!==scheduled.length) throw new Error('Valida el borrador completo antes de publicar.');
+  const previous = db.versions.find(row=>row.school===school);
+  const old = new Map(previous?.sessions.filter(row=>row.school===school).map(row=>[row.id,row]) ?? []);
+  const changes = scheduled.filter(row=>{const before=old.get(row.id);return !before||before.day!==row.day||before.start!==row.start||before.teacher!==row.teacher||before.room!==row.room||before.end!==row.end;});
+  const removed = [...old.values()].filter(row=>!scheduled.some(entry=>entry.id===row.id));
+  const labeledChange = row => `${m.tasks[row.id]?.label ?? get('subjects',row.subject,previous?.data)?.name ?? 'Sesión'} · ${DAYS[row.day]} ${clock(row.start)}`;
+  const details = previous ? `<p class="hint">${changes.length} sesiones agregadas o modificadas y ${removed.length} retiradas desde ${esc(previous.label)}.</p>${changes.length||removed.length?`<details><summary>Ver cambios</summary><ul>${changes.map(row=>`<li>${esc(labeledChange(row))}</li>`).join('')}${removed.map(row=>`<li>Retirada · ${esc(labeledChange(row))}</li>`).join('')}</ul></details>`:''}` : `<p class="hint">Se publicarán ${scheduled.length} sesiones del plantel en este navegador.</p>`;
+  modal('Publicar horario',`${details}${fields(input('Fecha de vigencia','date',new Date().toLocaleDateString('sv-SE'),'date'))}`,form=>{
+    const count = db.versions.filter(row=>row.school===school).length + 1;
+    const data = Object.fromEntries(['schools','turns','rooms','subjects','groups','teachers','loads'].map(name=>[name,copy(db[name])]));
+    const snap = {id:uid(),school,date:form.get('date'),label:`Versión ${count}`,sessions:copy(scheduled),data};
+    db.versions.unshift(snap);
+    save(`Publicó ${snap.label} · ${get('schools',school).name}`);
+    version=snap.id;
+    render();
+  },'Publicar');
+}
+
+function duplicate() {
+  const snap = scheduleSource();
+  const snapshot = snap.sessions.filter(row=>row.school===school);
+  const candidate = [...db.sessions.filter(row=>row.school!==school),...snapshot];
+  const m = model(), checked = review(m,candidate);
+  const locked = db.sessions.filter(row=>row.school===school&&row.locked);
+  const displaced = locked.some(row=>!snapshot.some(entry=>entry.id===row.id&&entry.day===row.day&&entry.row===row.row));
+  if (checked.errors.length || displaced) throw new Error(displaced?'El borrador tiene bloqueos que esta versión movería. Revísalos primero.':`La versión requiere ajustes a la configuración actual. ${checked.errors[0]}`);
+  modal('Duplicar como borrador','<p>Las sesiones del plantel en el borrador se sustituirán con la versión seleccionada.</p>',()=>{
+    version='draft'; result=undefined;
+    setSessions(checked.valid.map(row=>locked.some(entry=>entry.id===row.id)?{...row,locked:true}:row),`Duplicó ${snap.label} en el borrador`);
+  },'Duplicar');
+}
+
+function pickPage(value) { page=value; move=undefined; render(); }
+
+document.querySelectorAll('[data-icon]').forEach(node=>node.insertAdjacentHTML('afterbegin',icon(node.dataset.icon)));
+$('#dialog').addEventListener('close',()=>{editor=undefined;availabilityDraft=undefined;});
+$('#form').addEventListener('submit',event=>{
+  event.preventDefault();
+  try {
+    if (openRevision!==read(mode).version) throw new Error('Otra pestaña guardó cambios. Cierra el formulario y vuelve a abrirlo.');
+    if (editor) editor(new FormData(event.target));
+    $('#dialog').close();
+  } catch (error) { $('#form-error').textContent=error.message; }
+});
+
+document.addEventListener('change',({target})=>{
+  const value=target.value;
+  if (target.dataset.availability && availabilityDraft) { availabilityDraft.availability[target.dataset.availability]=value; target.dataset.value=value; return; }
+  if (target.dataset.commitIndex!==undefined && availabilityDraft) {
+    availabilityDraft.commitments[Number(target.dataset.commitIndex)][target.dataset.field]=target.dataset.field==='day'?Number(value):value;
+    return;
+  }
+  if (target.name==='availability-turn' && availabilityDraft) { availability($('#fields').dataset.teacher,value); return; }
+  const changes = {
+    'school-select':()=>{school=value;version='draft';loadItem='';move=undefined;},
+    'turn-filter':()=>{turn=value;move=undefined;}, 'view-filter':()=>{view=value;item='';}, 'item-filter':()=>{item=value;},
+    'version-filter':()=>{version=value;move=undefined;}, preference:()=>{preference=value;},
+    'load-view':()=>{loadView=value;loadItem='';}, 'load-item':()=>{loadItem=value;}
+  };
+  if (changes[target.id]) { changes[target.id](); render(); }
+});
+
+document.addEventListener('click',event=>{
+  const button = event.target.closest('button[data-action],button[data-page]');
+  if (!button || button.disabled) return;
+  if (button.dataset.page) { pickPage(button.dataset.page); return; }
+  const {action,id}=button.dataset;
+  const handlers = {
+    close:()=>$('#dialog').close(),
+    demo:()=>{ stopWorker(); mode=mode==='demo'?'real':'demo'; localStorage.setItem(key('mode'),mode); db=read(mode); school=db.schools[0]?.id; turn=''; item=''; version='draft'; loadItem=''; result=undefined; history=[]; future=[]; pickPage('horario'); if(mode==='demo'&&!db.sessions.length) generate(); },
+    scope:()=>modal('Funciones de esta versión','<h3>Disponibles</h3><p class="hint">Configuración de planteles, cargas, disponibilidad, motor de horarios, edición, versiones y bitácora local, impresión y PDF.</p><h3 class="hint">Pendientes</h3><p class="hint">Importación y exportación Excel, comparación de propuestas, cuentas por rol, sincronización entre dispositivos e instalación como PWA.</p>'),
+    cfg:()=>{cfg=id;render();}, generate, validate:validateDraft, publish, duplicate, print:()=>window.print(),
+    'open-version':()=>{version=id;pickPage('horario');},
+    'use-partial':()=>{const rows=result.sessions;setSessions(rows,'Aplicó una propuesta parcial');},
+    undo:()=>{future.push(copy(db.sessions));result=undefined;setSessions(history.pop(),'Deshizo un cambio del horario',false);},
+    redo:()=>{history.push(copy(db.sessions));result=undefined;setSessions(future.pop(),'Rehizo un cambio del horario',false);},
+    'attach-teacher':attachTeacher,
+    availability:()=>{availabilityDraft=undefined;availability(id);},
+    'copy-day':()=>{
+      const [teacher,targetTurn]=id.split('|');
+      const form=new FormData($('#form')), from=Number(form.get('from-day')), to=Number(form.get('to-day'));
+      for(const row of get('turns',targetTurn).rows) availabilityDraft.availability[`${targetTurn}|${to}|${row.id}`]=availabilityDraft.availability[`${targetTurn}|${from}|${row.id}`]??'yes';
+      availability(teacher,targetTurn);
+    },
+    'add-commit':()=>{availabilityDraft.commitments.push({day:0,start:'07:00',end:'07:50'});availability(...id.split('|'));},
+    'remove-commit':()=>{availabilityDraft.commitments.splice(Number(id),1);availability($('#fields').dataset.teacher,$('#fields').dataset.turn);},
+    'add-row':()=>$('#edit-rows').insertAdjacentHTML('beforeend',editRow({id:uid(),name:'Módulo',start:'',end:'',break:false})),
+    'remove-row':()=>button.closest('[data-slot]').remove(),
+    delete:()=>remove(...id.split('|')),
+    session:()=>editSession(id),
+    lock:()=>{const row=db.sessions.find(entry=>entry.id===id);setSessions(db.sessions.map(entry=>entry.id===id?{...entry,locked:!row.locked}:entry),`${row.locked?'Desbloqueó':'Bloqueó'} ${get('subjects',row.subject)?.name} · ${DAYS[row.day]} ${clock(row.start)}`);$('#dialog').close();},
+    move:()=>{move={id,swap:false};$('#dialog').close();render();},
+    swap:()=>{move={id,swap:true};$('#dialog').close();render();},
+    'cancel-move':()=>{move=undefined;render();},
+    place:()=>relocate(move.id,Number(button.dataset.day),Number(button.dataset.row))
+  };
+  try {
+    if (action.startsWith('edit-')) edit(action.slice(5),id);
+    else handlers[action]?.();
+  } catch(error) { notify(error.message); }
+});
+
+document.addEventListener('dragstart',event=>{
+  const session=event.target.closest('[data-action=session]');
+  if (!session || !session.draggable || worker) return;
+  drag=session.dataset.id;
+  event.dataTransfer.setData('text/plain',drag);
+  event.dataTransfer.effectAllowed='move';
+});
+document.addEventListener('dragover',event=>{ if(drag&&event.target.closest('td[data-day]')) event.preventDefault(); });
+document.addEventListener('drop',event=>{
+  const cell=event.target.closest('td[data-day]');
+  if(!cell||!drag) return;
+  event.preventDefault();
+  try { relocate(drag,Number(cell.dataset.day),Number(cell.dataset.row)); } catch(error) { notify(error.message); }
+  drag=undefined;
+});
+document.addEventListener('dragend',()=>{drag=undefined;});
+window.addEventListener('storage',event=>{
+  if(event.key!==key(mode)) return;
+  stopWorker(); db=read(mode); result=undefined; history=[]; future=[]; move=undefined;
+  render(); notify('Se cargaron los cambios guardados en otra pestaña.');
+});
+
+render();
+if (mode==='demo' && !db.sessions.length) generate();
+</script></body>
+</html>
