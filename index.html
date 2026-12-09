@@ -72,6 +72,11 @@ function isTechnology(name) {
   return /^(?:tec|tecnol|tecnologia)(?: [123]| i{1,3})?$/.test(normalized);
 }
 
+function allowsTechnologyTriple(subject) {
+  const name=String(subject?.name??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
+  return isTechnology(name) || /^(?:informatica|computacion)(?:\s+(?:[123]|i{1,3}))?$/.test(name);
+}
+
 function technologyRoomPolicy(school, subject, teacherId) {
   if (!school?.technologyRoom || !isTechnology(subject?.name)) return null;
   return {room:school.technologyRoom, uses:!Array.isArray(school.technologyRoomTeachers)||school.technologyRoomTeachers.includes(teacherId)};
@@ -94,14 +99,14 @@ function doublePriority(contract) {
 }
 
 function loadBlocks(load) {
-  if (Array.isArray(load.distribution)) return load.distribution.length&&load.distribution.every(size=>size===1||size===2)&&load.distribution.reduce((sum,size)=>sum+size,0)===load.count ? [...load.distribution].sort((a,b)=>b-a) : [];
-  return [1,2].includes(load.block)&&Number.isInteger(load.count)&&load.count>0&&load.count%load.block===0 ? Array(load.count/load.block).fill(load.block) : [];
+  if (Array.isArray(load.distribution)) return load.distribution.length&&load.distribution.every(size=>[1,2,3].includes(size))&&load.distribution.reduce((sum,size)=>sum+size,0)===load.count ? [...load.distribution].sort((a,b)=>b-a) : [];
+  return [1,2,3].includes(load.block)&&Number.isInteger(load.count)&&load.count>0&&load.count%load.block===0 ? Array(load.count/load.block).fill(load.block) : [];
 }
 
 function doubleTarget(load, contract, blocks=loadBlocks(load)) {
-  const mode=doublePriority(contract), configured=blocks.filter(size=>size===2).length;
-  return mode==='required' && load.count>=2 ? {required:configured||1,preferred:0} :
-    {required:0,preferred:mode==='preferred' ? configured : 0};
+  const mode=doublePriority(contract);
+  return mode==='required' && load.count>=2 ? {required:blocks.filter(size=>size>=2).length||1,preferred:0} :
+    {required:0,preferred:mode==='preferred' ? blocks.filter(size=>size===2).length : 0};
 }
 
 function savedBlockPlans(sessions) {
@@ -111,6 +116,7 @@ function savedBlockPlans(sessions) {
 function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
   const index = key => Object.fromEntries(data[key].map(row => [row.id, row]));
   const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, loadSlots:new Map(), doubleTargets:new Map(), errors: [], invalidLoads: [], invalidTurns: new Set() };
+  model.tripleSubjects=new Set(data.subjects.filter(allowsTechnologyTriple).map(subject=>subject.id));
   model.tripleExceptions = data.tripleExceptions ?? [];
   const minutes = value => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
   for (const turn of data.turns) {
@@ -141,10 +147,16 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
     const quota = teacher.contracts[school.id];
     const label = `${teacher.name} · ${subject.name} · ${group.name}`;
     const configured = loadBlocks(load);
+    const sizes=model.tripleSubjects.has(subject.id) ? [1,2,3] : [1,2];
     const plan=plans.get(load.id);
     const validPlan=plan?.configured===configured.join() && Array.isArray(plan.blocks) &&
-      plan.blocks.every(size=>[1,2].includes(size)) && plan.blocks.reduce((sum,size)=>sum+size,0)===load.count;
+      plan.blocks.every(size=>sizes.includes(size)) && plan.blocks.reduce((sum,size)=>sum+size,0)===load.count;
     const blocks=validPlan ? plan.blocks : configured;
+    if (configured.some(size=>!sizes.includes(size))) {
+      model.errors.push(`${label}: los bloques de tres módulos solo se permiten en Tecnología, Informática y Computación.`);
+      model.invalidLoads.push(description);
+      continue;
+    }
     if (!quota || quota.teaching + quota.reserved > quota.contracted || !configured.length) {
       model.errors.push(`${label}: revisa las horas contratadas y que la distribución sume los módulos semanales.`);
       model.invalidLoads.push(description);
@@ -160,7 +172,7 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
     total.count += load.count;
     occupied.set(group.id, total);
     const domains = new Map();
-    for (const size of [1,2]) {
+    for (const size of sizes) {
       const domain = [];
       for (const day of turn.days) for (const [rowIndex, first] of turn.rows.entries()) {
         const rows = turn.rows.slice(rowIndex, rowIndex + size);
@@ -177,7 +189,7 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
     let requiredRemaining=target.required;
     for (const [ordinal,size] of blocks.entries()) {
       const id = `${load.id}:${ordinal}`;
-       const requiredDouble=size===2&&requiredRemaining>0;
+       const requiredDouble=size>=2&&requiredRemaining>0;
        if (requiredDouble) requiredRemaining--;
        const roomPriority=tech?.uses&&load.room===tech.room ? technologyPriority(school,load.teacher) : 0;
        model.tasks[id] = { id, ordinal, load: load.id, teacher: load.teacher, group: load.group, subject: load.subject, room: load.room, turn: turn.id, school: school.id, cycle: school.cycle, label, domain:domains.get(size), size,roomPriority,requiredDouble,blockPlan:validPlan ? plan : undefined };
@@ -225,7 +237,8 @@ function conflict(model, candidate, sessions) {
     if (candidate.group===other.group&&candidate.subject===other.subject&&(model.loads[candidate.load]?.distinctDays||model.loads[other.load]?.distinctDays)) return 'Los bloques de esta materia deben quedar en días distintos.';
   }
   const rows = model.turns[candidate.turn].rows;
-  const slots = new Set([candidate, ...matching.filter(other => other.teacher === candidate.teacher && other.group === candidate.group)].flatMap(row => row.slots));
+  const sequence=[candidate,...matching.filter(other=>other.teacher===candidate.teacher&&other.group===candidate.group)];
+  const slots=new Set(sequence.flatMap(row=>row.slots));
   let run = 0;
   for (const [i, row] of rows.entries()) {
     if (i && rows[i - 1].end !== row.start) run = 0;
@@ -233,7 +246,9 @@ function conflict(model, candidate, sessions) {
     if (run === 3) {
       const block = rows.slice(i-2,i+1);
       const approved = model.tripleExceptions.some(allow=>allow.school===candidate.school&&allow.turn===candidate.turn&&allow.teacher===candidate.teacher&&allow.group===candidate.group&&allow.day===candidate.day&&allow.start===block[0].start&&allow.end===row.end&&block.every((slot,j)=>slot.id===allow.slots[j]));
-      if (!approved) return 'El mismo docente y grupo ocuparían tres módulos consecutivos.';
+      const technologyTriple=sequence.some(session=>session.turn===candidate.turn&&session.slots.length===3&&
+        model.tripleSubjects.has(session.subject)&&block.every((slot,j)=>slot.id===session.slots[j]));
+      if (!approved && !technologyTriple) return 'El mismo docente y grupo ocuparían tres módulos consecutivos.';
     }
     if (run > 3) return 'El mismo docente y grupo ocuparían más de tres módulos consecutivos.';
   }
@@ -259,7 +274,7 @@ function review(model, sessions) {
 
 function requiredDoubleIssues(model,sessions) {
   const scheduled=new Map();
-  for (const row of sessions) if (row.slots.length===2) scheduled.set(row.load,(scheduled.get(row.load)??0)+1);
+  for (const row of sessions) if (row.slots.length>=2) scheduled.set(row.load,(scheduled.get(row.load)??0)+1);
   return [...model.doubleTargets].flatMap(([id,{required,label}])=>{
     const pending=required-(scheduled.get(id)??0);
     return pending>0 ? [`${label}: ${pending} ${pending===1?'bloque doble obligatorio pendiente':'bloques dobles obligatorios pendientes'}.`] : [];
@@ -269,34 +284,40 @@ function requiredDoubleIssues(model,sessions) {
 function loadPatterns(model,load,target,fixedRows) {
   const own=fixedRows.filter(row=>row.load===load.id);
   const fixedPairs=own.filter(row=>row.slots.length===2).length;
-  const fixedSingles=own.length-fixedPairs;
-  const configured=loadBlocks(load).filter(size=>size===2).length;
-  const maxPairs=Math.min(Math.floor((load.count-fixedSingles)/2),Math.max(configured,target.required,fixedPairs));
-  const minPairs=target.required ? Math.max(fixedPairs,Math.min(maxPairs,target.required)) : fixedPairs;
+  const fixedTriples=own.filter(row=>row.slots.length===3).length;
+  const fixedSingles=own.length-fixedPairs-fixedTriples;
+  const configured=loadBlocks(load);
+  const configuredPairs=configured.filter(size=>size===2).length;
+  const configuredTriples=configured.filter(size=>size===3).length;
   const task=model.tasks[`${load.id}:0`];
   const relevant=fixedRows.filter(row=>row.cycle===task.cycle&&(row.teacher===task.teacher||row.group===task.group||task.room&&row.room===task.room));
-  const usable=size=>model.loadSlots.get(load.id).get(size).filter(slot=>
+  const usable=size=>(model.loadSlots.get(load.id).get(size)??[]).filter(slot=>
     !conflict(model,scheduledSlot({...task,id:''},slot),relevant));
-  const singles=usable(1), pairs=usable(2);
-  const singleDays=new Set(singles.map(slot=>slot.day));
-  const pairDays=new Set(pairs.map(slot=>slot.day));
-  const pairCapacity=load.distinctDays ? pairDays.size : model.turns[task.turn].days.reduce((total,day)=>{
-    let end=-1;
-    return total+pairs.filter(slot=>slot.day===day).filter(slot=>{
-      if (slot.start<end) return false;
-      end=slot.end;
-      return true;
-    }).length;
-  },0);
-  const singleCapacity=load.distinctDays ? singleDays.size : singles.length;
-  return Array.from({length:maxPairs-minPairs+1},(_,index)=>{
-    const pairCount=minPairs+index;
-    const fitted=Math.min(pairCapacity,pairCount-fixedPairs);
-    const remainingSingles=load.count-2*pairCount-fixedSingles;
-    const capacity=2*(fixedPairs+fitted)+fixedSingles+
-      Math.min(remainingSingles,Math.max(0,singleCapacity-(load.distinctDays ? fitted : 2*fitted)));
-    return {pairs:pairCount,capacity};
-  });
+  const available=[[],usable(1),usable(2),usable(3)];
+  const maxTriples=Math.min(Math.floor((load.count-fixedSingles-2*fixedPairs)/3),
+    Math.max(fixedTriples+available[3].length,configuredTriples));
+  const minTriples=Math.max(fixedTriples,Math.min(configuredTriples,maxTriples));
+  const required=Math.min(target.required,fixedTriples+Math.floor((load.count-fixedSingles-3*fixedTriples)/2));
+  const patterns=[];
+  for (let triples=minTriples;triples<=maxTriples;triples++) {
+    const maxPairs=Math.min(Math.floor((load.count-fixedSingles-3*triples)/2),Math.max(configuredPairs,target.required,fixedPairs));
+    const minPairs=Math.max(fixedPairs,required-triples);
+    for (let pairs=minPairs;pairs<=maxPairs;pairs++) {
+      const singles=load.count-2*pairs-3*triples;
+      const wanted=[0,singles-fixedSingles,pairs-fixedPairs,triples-fixedTriples];
+      const picked=[];
+      for (const size of [3,2,1]) {
+        for (const slot of available[size]) {
+          if (!wanted[size]) break;
+          if (picked.some(other=>other.day===slot.day&&(load.distinctDays||slot.start<other.end&&other.start<slot.end))) continue;
+          picked.push(slot);
+          wanted[size]--;
+        }
+      }
+      patterns.push({pairs,triples,capacity:load.count-wanted[1]-2*wanted[2]-3*wanted[3]});
+    }
+  }
+  return patterns;
 }
 
 function solve(data, previous = [], options = {}) {
@@ -310,17 +331,18 @@ function solve(data, previous = [], options = {}) {
   const seed=options.seed??previous;
   const seedPlans=savedBlockPlans(seed);
   function setPattern(load,pattern) {
-    const pairs=pattern.pairs;
-    plans.set(load.id,{configured:loadBlocks(load).join(),blocks:[...Array(pairs).fill(2),...Array(load.count-2*pairs).fill(1)]});
+    const {pairs,triples}=pattern;
+    plans.set(load.id,{configured:loadBlocks(load).join(),blocks:[...Array(triples).fill(3),...Array(pairs).fill(2),...Array(load.count-2*pairs-3*triples).fill(1)]});
   }
   for (const load of data.loads) {
     const target=original.doubleTargets.get(load.id);
     if (!target) continue;
     const patterns=loadPatterns(original,load,target,fixed.valid);
     const maxCapacity=Math.max(...patterns.map(pattern=>pattern.capacity));
-    const feasible=patterns.filter(pattern=>pattern.capacity===maxCapacity);
+    const feasible=patterns.filter(pattern=>pattern.capacity===maxCapacity)
+      .sort((a,b)=>a.triples-b.triples||(target.preferred ? b.pairs-a.pairs : a.pairs-b.pairs));
     choices.set(load.id,feasible);
-    setPattern(load,target.preferred ? feasible.at(-1) : feasible[0]);
+    setPattern(load,feasible[0]);
     const saved=seedPlans.get(load.id);
     if (options.seed && saved?.configured===loadBlocks(load).join()) plans.set(load.id,saved);
   }
@@ -347,10 +369,13 @@ function solve(data, previous = [], options = {}) {
     const pending=new Set(candidate.pendingLoads);
     for (const [id,patterns] of choices) {
       if (patterns.length<2 || attempt===0&&!pending.has(id)) continue;
-      const preferred=original.doubleTargets.get(id).preferred>0;
-      const current=plans.get(id).blocks.filter(size=>size===2).length;
-      const alternative=preferred ? patterns.findLast(pattern=>pattern.pairs<current) : patterns.find(pattern=>pattern.pairs>current);
-      const next=attempt===0 ? alternative??patterns[0] : attempt===1 ? patterns[0] : patterns.at(-1);
+      const blocks=plans.get(id).blocks;
+      const currentPairs=blocks.filter(size=>size===2).length, currentTriples=blocks.filter(size=>size===3).length;
+      const alternative=patterns.find(pattern=>pattern.triples>currentTriples) ??
+        patterns.find(pattern=>pattern.pairs!==currentPairs||pattern.triples!==currentTriples);
+      const next=attempt===0 ? alternative??patterns[0] : attempt===1 ?
+        patterns.filter(pattern=>pattern.triples===patterns[0].triples).sort((a,b)=>a.pairs-b.pairs)[0] :
+        patterns.at(-1);
       setPattern(original.loads[id],next);
     }
   }
@@ -374,17 +399,18 @@ function matchFixedSessions(model,fixed) {
 }
 
 function scheduleScore(model,sessions) {
-  let required=0,modules=0,preferred=0,neutral=0;
+  let required=0,modules=0,preferred=0,neutral=0,triples=0;
   for (const row of sessions) {
     const task=model.tasks[row.id];
     required+=Number(task.requiredDouble);
     modules+=task.size;
+    if (task.size===3) triples++;
     if (task.size===2 && !task.requiredDouble) {
       if (model.doubleTargets.get(task.load).preferred) preferred++;
       else neutral++;
     }
   }
-  return [required,modules,preferred,-neutral];
+  return [required,modules,-triples,preferred,-neutral];
 }
 
 function solveBlocks(model, previous, fixedSessions, options) {
@@ -401,7 +427,7 @@ function solveBlocks(model, previous, fixedSessions, options) {
   const ordered=tasks.filter(task=>{
     if (occupiedIds.has(task.id)) return false;
     const required=model.doubleTargets.get(task.load).required;
-    if (task.size===2 || !required) return true;
+    if (task.size>=2 || !required) return true;
     const count=singles.get(task.load)??0;
     singles.set(task.load,count+1);
     return count<model.loads[task.load].count-2*required;
@@ -635,13 +661,14 @@ function solveBlocks(model, previous, fixedSessions, options) {
 function describePending(model,tasks,sessions) {
   const groups=new Map();
   for (const task of tasks) {
-    if (!groups.has(task.load)) groups.set(task.load,{label:task.label,single:0,double:0,reasons:new Set()});
+    if (!groups.has(task.load)) groups.set(task.load,{label:task.label,single:0,double:0,triple:0,reasons:new Set()});
     const entry=groups.get(task.load);
-    const type=task.size===2?'double':'single';
+    const type=['','single','double','triple'][task.size];
     entry[type]++;
     if (entry[type]>1) continue;
     if (!task.domain.length) {
-      entry.reasons.add(task.size===2?'La disponibilidad no ofrece dos módulos consecutivos sin receso.':'La disponibilidad y los compromisos del docente dejan el turno sin módulos compatibles.');
+      entry.reasons.add(task.size>1 ? `La disponibilidad no ofrece ${task.size===3?'tres':'dos'} módulos consecutivos sin receso.` :
+        'La disponibilidad y los compromisos del docente dejan el turno sin módulos compatibles.');
       continue;
     }
     const reasons=new Map();
@@ -1078,7 +1105,8 @@ function downloadScheduleDiagnostic() {
 function scheduleResultMarkup(result) {
   const extras=result.details ? [...(result.requiredIssues??[])] : result.pending;
   const groups=(result.details??[]).map(entry=>{
-    const counts=[entry.double ? `${entry.double} ${entry.double===1?'doble':'dobles'}` : '',
+    const counts=[entry.triple ? `${entry.triple} ${entry.triple===1?'triple':'triples'}` : '',
+      entry.double ? `${entry.double} ${entry.double===1?'doble':'dobles'}` : '',
       entry.single ? `${entry.single} ${entry.single===1?'sencillo':'sencillos'}` : ''].filter(Boolean).join(' y ');
     return `<li><strong>${esc(entry.label)}</strong> · ${counts}<br><small>${entry.reasons.map(esc).join(' ')}</small></li>`;
   });
@@ -1631,7 +1659,7 @@ function edit(kind,id) {
     groups: () => fields(input('Grado y grupo','name',row?.name ?? '', 'text','required placeholder="1.º A"')+select('Turno','turn',schoolTurns(),row?.turn)+input('Color del grupo','color',color(row?.color),'color')),
     teachers: () => fields(input('Nombre completo','name',row?.name)+number('Módulos contratados','contracted',quota?.contracted ?? 0)+number('Módulos frente a grupo','teaching',quota?.teaching ?? 0)+number('Módulos reservados','reserved',quota?.reserved ?? 0)+number('Traslado entre planteles (minutos)','travel',row?.travel ?? 0,0,240)+select('Prioridad de módulos dobles','double-priority',DOUBLE_PRIORITIES,quota?.doublePriority??'auto'))+
       '<p class="hint small-text">Hasta 30 módulos contratados, la opción automática favorece los dobles de Carga horaria. Con más de 30 o con Sin preferencia, puede usar los dobles configurados si ayudan a completar la carga en los días disponibles. Para exigir dos módulos seguidos, elige Dobles obligatorios.</p>',
-    loads: () => fields(select('Docente','teacher',schoolTeachers(),row?.teacher)+select('Materia','subject',schoolRows('subjects'),row?.subject)+select('Grupo','group',schoolGroups().map(group=>({...group,name:groupName(group)})),row?.group)+number('Módulos semanales','count',row?.count ?? 1,1,100)+select('Duración uniforme','block',[{id:1,name:'1 módulo'},{id:2,name:'2 módulos contiguos'}],row?.block)+select('Espacio reservado','room',schoolRows('rooms'),row?.room,'Sin espacio reservado')+input('Distribución semanal','distribution',row?.distribution?.join(' + ')??'','text','placeholder="Ej. 2 + 1"')+`<label><input name="distinct-days" type="checkbox" ${row?.distinctDays?'checked':''}> Bloques en días distintos</label>`) + '<p class="hint small-text">Escribe la distribución si necesitas combinar bloques de uno y dos módulos. Si queda vacía, se usa la duración uniforme o la regla predeterminada de la materia.</p>'
+    loads: () => fields(select('Docente','teacher',schoolTeachers(),row?.teacher)+select('Materia','subject',schoolRows('subjects'),row?.subject)+select('Grupo','group',schoolGroups().map(group=>({...group,name:groupName(group)})),row?.group)+number('Módulos semanales','count',row?.count ?? 1,1,100)+select('Duración uniforme','block',[{id:1,name:'1 módulo'},{id:2,name:'2 módulos contiguos'}],row?.block)+select('Espacio reservado','room',schoolRows('rooms'),row?.room,'Sin espacio reservado')+input('Distribución semanal','distribution',row?.distribution?.join(' + ')??'','text','placeholder="Ej. 2 + 1"')+`<label><input name="distinct-days" type="checkbox" ${row?.distinctDays?'checked':''}> Bloques en días distintos</label>`) + '<p class="hint small-text">Escribe la distribución si necesitas combinar bloques. En Tecnología, Informática y Computación también puedes usar 3. Si queda vacía, se usa la duración uniforme o la regla predeterminada de la materia.</p>'
   };
   modal(`${row ? 'Editar' : 'Agregar'} ${labels[kind]}`, content[kind]() + removeButton(kind,row), form => {
     const values = Object.fromEntries(form);
@@ -1662,9 +1690,10 @@ function edit(kind,id) {
       const policy=technologyRoomPolicy(get('schools',school),subject,values.teacher);
       const room=get('rooms',policy ? (policy.uses?policy.room:values.room===policy.room?'':values.room) : subject?.requiredRoom||values.room);
       const text=values.distribution.trim();
-      if (text&&!/^[12](?:\s*\+\s*[12])*$/.test(text)) throw new Error('Escribe bloques de 1 o 2 separados por +, por ejemplo 2 + 1.');
+      if (text&&!/^[123](?:\s*\+\s*[123])*$/.test(text)) throw new Error('Escribe la duración de cada bloque separada por +, por ejemplo 2 + 1.');
       const automatic=get('schools',school)?.weeklyPairs&&count>2;
       const distribution=text?text.split('+').map(Number):automatic?pairedBlocks(count):subject?.defaultDistribution;
+      if (distribution?.includes(3)&&!allowsTechnologyTriple(subject)) throw new Error('Los bloques de tres módulos solo se permiten en Tecnología, Informática y Computación.');
       if (distribution ? distribution.reduce((sum,size)=>sum+size,0)!==count : count%block) throw new Error('La distribución o duración de los bloques debe coincidir con los módulos semanales.');
       if (!policy && subject?.type && room?.type !== subject.type) throw new Error(`Selecciona un espacio de tipo ${subject.type}.`);
       if (db.loads.some(load=>load.id!==record.id&&load.teacher===values.teacher&&load.group===values.group&&load.subject===values.subject)) throw new Error('La asignación ya existe. Edita su carga semanal.');
