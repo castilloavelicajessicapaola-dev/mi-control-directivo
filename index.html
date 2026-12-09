@@ -121,7 +121,7 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
   const minutes = value => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
   for (const turn of data.turns) {
     const rows = turn.rows.map(row => ({ ...row, start: minutes(row.start), end: minutes(row.end) }));
-    model.turns[turn.id] = { ...turn, rows };
+    model.turns[turn.id] = { ...turn, rows, teachingRows:rows.filter(row=>!row.break) };
     if (!turn.days.length || !rows.some(row => !row.break) || rows.some((row, i) => !Number.isFinite(row.start + row.end) || row.start >= row.end || (i && rows[i - 1].end > row.start))) {
       model.errors.push(`${turn.name}: configura días y módulos con horas válidas, ordenadas y sin cruces.`);
       model.invalidTurns.add(turn.id);
@@ -236,23 +236,24 @@ function conflict(model, candidate, sessions) {
     if (overlaps && candidate.room && other.room === candidate.room) return `${model.rooms[candidate.room].name} ya está ocupado.`;
     if (candidate.group===other.group&&candidate.subject===other.subject&&(model.loads[candidate.load]?.distinctDays||model.loads[other.load]?.distinctDays)) return 'Los bloques de esta materia deben quedar en días distintos.';
   }
-  const rows = model.turns[candidate.turn].rows;
-  const sequence=[candidate,...matching.filter(other=>other.teacher===candidate.teacher&&other.group===candidate.group)];
+  const rows=model.turns[candidate.turn].teachingRows;
+  const sequence=[candidate,...matching.filter(other=>other.turn===candidate.turn&&other.teacher===candidate.teacher&&other.group===candidate.group)];
   const slots=new Set(sequence.flatMap(row=>row.slots));
   let run = 0;
+  let unapprovedTriple=false;
+  // A recess does not separate consecutive teaching modules for this teacher and group.
   for (const [i, row] of rows.entries()) {
-    if (i && rows[i - 1].end !== row.start) run = 0;
-    run = row.break || !slots.has(row.id) ? 0 : run + 1;
+    run = slots.has(row.id) ? run + 1 : 0;
+    if (run > 3) return 'El mismo docente y grupo ocuparían más de tres módulos consecutivos.';
     if (run === 3) {
       const block = rows.slice(i-2,i+1);
       const approved = model.tripleExceptions.some(allow=>allow.school===candidate.school&&allow.turn===candidate.turn&&allow.teacher===candidate.teacher&&allow.group===candidate.group&&allow.day===candidate.day&&allow.start===block[0].start&&allow.end===row.end&&block.every((slot,j)=>slot.id===allow.slots[j]));
       const technologyTriple=sequence.some(session=>session.turn===candidate.turn&&session.slots.length===3&&
         model.tripleSubjects.has(session.subject)&&block.every((slot,j)=>slot.id===session.slots[j]));
-      if (!approved && !technologyTriple) return 'El mismo docente y grupo ocuparían tres módulos consecutivos.';
+      if (!approved && !technologyTriple) unapprovedTriple=true;
     }
-    if (run > 3) return 'El mismo docente y grupo ocuparían más de tres módulos consecutivos.';
   }
-  return '';
+  return unapprovedTriple ? 'El mismo docente y grupo ocuparían tres módulos consecutivos.' : '';
 }
 
 function review(model, sessions) {
@@ -324,7 +325,7 @@ function solve(data, previous = [], options = {}) {
   const original=createModel({...data,sessions:previous});
   const fixed=review(original,previous.filter(row=>row.locked));
   if (fixed.errors.length) return {
-    status:'inviable',sessions:[],errors:fixed.errors,pending:[],
+    status:'inviable',sessions:[],errors:[...fixed.errors,'Revisa las sesiones bloqueadas. Desbloquea o reubica la que causa el conflicto para generar otra propuesta.'],pending:[],
     details:[],pendingModules:0
   };
   const choices=new Map(), plans=new Map();
@@ -1224,6 +1225,10 @@ function renderSchedule() {
   const summary = technologyView ? (technologyRoom ? `<div class="summary">${metric('layers',new Set(filtered.map(row=>row.group)).size,'Grupos con reserva')}${metric('users',new Set(filtered.map(row=>row.teacher)).size,'Docentes con reserva')}${metric('clipboard',`${occupied} / ${capacity}`,'Módulos ocupados del turno')}</div>` : '') : `<div class="summary">${metric('layers',schoolGroups(source).length,'Grupos del plantel')}${metric('users',source.teachers.filter(row => row.contracts[school]).length,'Docentes del plantel')}${metric('clipboard',draft ? `${assigned} / ${total}` : assigned,'Módulos programados')}</div>`;
   const notices = [];
   if (worker) notices.push('<div class="notice" role="status">Buscando un horario compatible con la carga y las restricciones…</div>');
+  if (draft&&!worker&&!result) {
+    const consecutive=reviewed.errors.filter(error=>error.includes('módulos consecutivos'));
+    if (consecutive.length) notices.push(`<div class="notice"><strong>Revisa las secuencias del borrador</strong><ul>${consecutive.map(error=>`<li>${esc(error)}</li>`).join('')}</ul></div>`);
+  }
   if (draft && result && (result.errors.length || result.pending.length || result.details?.length)) notices.push(scheduleResultMarkup(result));
   if (move) {
     const moving=db.sessions.find(row=>row.id===move.id);
