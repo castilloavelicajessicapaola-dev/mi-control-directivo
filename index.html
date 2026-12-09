@@ -855,7 +855,80 @@ function renderLoads() {
   const filter = `<div class="filters"><label>Organizar por<select id="load-view"><option value="group" ${loadView==='group'?'selected':''}>Grupo</option><option value="teacher" ${loadView==='teacher'?'selected':''}>Docente</option></select></label><label>Mostrar<select id="load-item"><option value="">Todos</option>${options(list,loadItem)}</select></label></div>`;
   const rows = loads.map(row => [esc(get('teachers',row.teacher)?.name),esc(get('subjects',row.subject)?.name),esc(groupName(get('groups',row.group))),row.count,row.distribution ? esc(loadBlocks(row).join(' + ')) : row.block,esc(get('rooms',row.room)?.name ?? '—'),btn('Editar','edit-loads',{id:row.id,class:'small'})]);
   const summary = loadRuleReview?.school===school ? loadRuleReview.html : '';
-  return labeled('Carga horaria','Asigna materias, docentes y módulos semanales. Las horas de contrato se capturan en módulos.',btn('Configurar bloques de todas las materias','subject-rules',{disabled:!school||!!worker})) + summary + panel('Matriz de asignaciones',filter + (loads.length ? table(['Docente','Materia','Grupo','Módulos','Distribución','Espacio','Acciones'],rows) : empty('Agrega grupos, materias y docentes para registrar asignaciones.')),btn('Agregar asignación','edit-loads',{class:'primary',disabled:!groups.length||!teachers.length||!schoolRows('subjects').length}));
+  const actions=btn('Buscar intercambios por grado','grade-swaps',{disabled:!!worker||!teachers.length||!db.sessions.some(row=>row.school===school)})+btn('Configurar bloques de todas las materias','subject-rules',{disabled:!school||!!worker});
+  return labeled('Carga horaria','Asigna materias, docentes y módulos semanales. Las horas de contrato se capturan en módulos.',actions) + summary + panel('Matriz de asignaciones',filter + (loads.length ? table(['Docente','Materia','Grupo','Módulos','Distribución','Espacio','Acciones'],rows) : empty('Agrega grupos, materias y docentes para registrar asignaciones.')),btn('Agregar asignación','edit-loads',{class:'primary',disabled:!groups.length||!teachers.length||!schoolRows('subjects').length}));
+}
+
+function gradeSwap(data, campus, first, second) {
+  if (!first||!second||first.id===second.id||first.teacher===second.teacher||first.group===second.group||first.subject!==second.subject) return null;
+  const subject=get('subjects',first.subject,data);
+  if (subject?.school!==campus.id) return null;
+  const pairs=[[first,second.teacher],[second,first.teacher]];
+  const ids=new Set(pairs.map(([load])=>load.id));
+  const loadSchool = load=>get('turns',get('groups',load.group,data)?.turn,data)?.school;
+  if (pairs.some(([load])=>loadSchool(load)!==campus.id)) return null;
+  const loads=pairs.map(([load,teacher])=>{
+    const policy=technologyRoomPolicy(campus,subject,teacher);
+    const room=policy ? (policy.uses?policy.room:load.room===policy.room?'':load.room) : load.room;
+    return {...load,teacher,room};
+  });
+  for (const load of loads) {
+    const quota=get('teachers',load.teacher,data)?.contracts[campus.id];
+    const existing=data.loads.filter(entry=>!ids.has(entry.id)&&entry.teacher===load.teacher&&loadSchool(entry)===campus.id);
+    if (!quota || existing.some(entry=>entry.subject===load.subject&&entry.group===load.group) || existing.reduce((sum,entry)=>sum+entry.count,load.count)>quota.teaching) return null;
+  }
+  const model=createModel({...data,loads});
+  if (model.errors.length) return null;
+  Object.assign(model.loads,Object.fromEntries(data.loads.filter(row=>!ids.has(row.id)).map(row=>[row.id,row])));
+  const unaffected=data.sessions.filter(row=>!ids.has(row.load));
+  const original=data.sessions.filter(row=>ids.has(row.load));
+  const replacements=[];
+  if (original.length!==Object.keys(model.tasks).length) return null;
+  for (const row of original) {
+    const candidate=placement(model.tasks[row.id],row.day,row.row);
+    if (row.locked||!candidate||candidate.start!==row.start||candidate.end!==row.end||candidate.slots.join()!==row.slots.join()||conflict(model,candidate,[...unaffected,...replacements])) return null;
+    replacements.push(candidate);
+  }
+  if (new Set(replacements.map(row=>row.id)).size!==original.length) return null;
+  return {...data,loads:data.loads.map(row=>loads.find(load=>load.id===row.id)??row),sessions:[...unaffected,...replacements]};
+}
+
+const gradeOf = group => groupKey(group?.name).match(/^([1-6])(?:\s|$)/)?.[1]??'';
+function openGradeSwaps() {
+  const groups=schoolGroups(), teachers=schoolTeachers();
+  const grades=[...new Set(groups.map(gradeOf).filter(Boolean))].sort().map(id=>({id,name:`${id}.º grado`}));
+  modal('Buscar intercambios por grado',`${fields(select('Docente','grade-teacher',teachers)+select('Grado que desea concentrar','grade-destination',grades))}<p class="hint">La búsqueda conserva los días y horas de ambos grupos. Solo muestra intercambios de la misma materia que caben en la disponibilidad y carga de los dos docentes.</p><div class="hint">${btn('Buscar opciones','scan-grade-swaps',{class:'primary'})}</div><div id="grade-options" class="hint" aria-live="polite"></div>`);
+}
+
+function showGradeSwaps() {
+  const form=new FormData($('#form')), teacher=form.get('grade-teacher'), grade=form.get('grade-destination');
+  const groupById=new Map(schoolGroups().map(row=>[row.id,row]));
+  const loads=db.loads.filter(row=>groupById.has(row.group));
+  const owned=loads.filter(row=>row.teacher===teacher);
+  const destinations=loads.filter(row=>row.teacher!==teacher&&gradeOf(groupById.get(row.group))===grade);
+  const campus=get('schools',school);
+  const proposals=[];
+  for (const first of owned.filter(row=>gradeOf(groupById.get(row.group))&&gradeOf(groupById.get(row.group))!==grade)) for (const second of destinations) {
+    if (first.subject!==second.subject||!gradeSwap(db,campus,first,second)) continue;
+    const other=owned.filter(row=>row.id!==first.id&&gradeOf(groupById.get(row.group))!==grade).length;
+    const label=`${get('subjects',first.subject)?.name} · ${groupById.get(first.group).name} (${first.count} módulos) ↔ ${groupById.get(second.group).name} (${second.count} módulos) con ${get('teachers',second.teacher)?.name}`;
+    proposals.push(`<li>${esc(label)}<br><small>${other?`Quedan ${other} asignaciones en otros grados.`:'La carga del plantel queda en el grado elegido.'}</small> ${btn('Revisar intercambio','confirm-grade-swap',{id:`${first.id}|${second.id}`,class:'small'})}</li>`);
+  }
+  $('#grade-options').innerHTML=proposals.length?`<ul>${proposals.join('')}</ul>`:'<p>No hay intercambios compatibles que mantengan las horas actuales para este docente y grado.</p>';
+}
+
+function confirmGradeSwap(firstId,secondId) {
+  const first=get('loads',firstId),second=get('loads',secondId);
+  const who=id=>esc(get('teachers',id)?.name);
+  const group=id=>esc(get('groups',id)?.name);
+  if (!gradeSwap(db,get('schools',school),first,second)) throw new Error('El intercambio dejó de ser compatible. Vuelve a buscar opciones.');
+  modal('Confirmar intercambio por grado',`<ul><li>${who(first.teacher)} recibe ${group(second.group)} · ${second.count} módulos.</li><li>${who(second.teacher)} recibe ${group(first.group)} · ${first.count} módulos.</li></ul><p>Los días y horas se conservan en el borrador.</p>`,()=>{
+    const next=gradeSwap(db,get('schools',school),get('loads',firstId),get('loads',secondId));
+    if (!next) throw new Error('Cambió la disponibilidad o el horario. Vuelve a buscar opciones.');
+    const previous=db; db=next;
+    changed(`Intercambió los grupos ${get('groups',first.group,previous).name} y ${get('groups',second.group,previous).name}`);
+    notify('Intercambio aplicado al borrador.');
+  },'Aplicar intercambio');
 }
 
 function reconcileBlocks(data, ids) {
@@ -1373,6 +1446,58 @@ function validateDraft() {
   render();
 }
 
+function swapSubjects(data,first,second) {
+  if (!first||!second||first.id===second.id||first.locked||second.locked||first.school!==second.school||first.turn!==second.turn||first.teacher!==second.teacher||first.group!==second.group||first.subject===second.subject||first.slots.length!==second.slots.length) return null;
+  const ids=[first.load,second.load];
+  const loads=[first,second].map(row=>{
+    const load=get('loads',row.load,data);
+    return load&&{...load,count:row.slots.length,block:row.slots.length,distribution:undefined,distinctDays:false};
+  });
+  if (loads.some(load=>!load)) return null;
+  const model=createModel({...data,loads});
+  if (model.errors.length) return null;
+  const rest=data.sessions.filter(row=>row.id!==first.id&&row.id!==second.id);
+  Object.assign(model.loads,Object.fromEntries(data.loads.filter(row=>!ids.includes(row.id)).map(row=>[row.id,row])));
+  const material=[[first,second],[second,first]].map(([source,target])=>{
+    const actual=placement(model.tasks[`${source.load}:0`],target.day,target.row);
+    return actual&&actual.slots.join()===target.slots.join()&&actual.start===target.start&&actual.end===target.end?{...actual,id:source.id}:null;
+  });
+  const [a,b]=material;
+  if (!a||!b||conflict(model,a,rest)||conflict(model,b,[...rest,a])) return null;
+  const next={...data,sessions:[...rest,a,b]};
+  const pending=[];
+  for (const id of ids) {
+    const fallsShort=reconcileBlocks(next,[id]);
+    if (fallsShort.length&&!reconcileBlocks({...data},[id]).length) return null;
+    pending.push(...fallsShort);
+  }
+  const releasesRoom=[first,second].some(row=>row.room&&rest.some(other=>other.room===row.room&&row.day===other.day&&row.cycle===other.cycle&&row.start<other.end&&row.end>other.start));
+  return {sessions:next.sessions,pending,releasesRoom};
+}
+
+function compatibleSubjectSwaps(data,row) {
+  return data.sessions.flatMap(other=>{
+    const plan=swapSubjects(data,row,other);
+    return plan?[{other,plan}]:[];
+  }).sort((a,b)=>Number(b.plan.releasesRoom)-Number(a.plan.releasesRoom)||a.plan.pending.length-b.plan.pending.length||a.other.day-b.other.day||a.other.start-b.other.start);
+}
+
+function openSubjectSwap(id) {
+  const row=db.sessions.find(entry=>entry.id===id);
+  const alternatives=compatibleSubjectSwaps(db,row);
+  const name=entry=>`${get('subjects',entry.subject)?.name} · ${DAYS[entry.day]} ${clock(entry.start)}–${clock(entry.end)}`;
+  if (!alternatives.length) throw new Error('Ya no hay intercambios compatibles para esta sesión.');
+  const visible=alternatives.map(({other,plan})=>({id:other.id,name:`${name(other)}${plan.releasesRoom?' · Libera un cruce de aula':''}${plan.pending.length?' · Queda pendiente reagrupar':''}`}));
+  modal('Intercambiar materias del mismo grupo',`<p class="hint">${esc(name(row))}</p>${fields(select('Cambiar con','subject-swap-target',visible))}<p class="hint">Se intercambian las horas de ambas clases. Cada materia conserva su carga y su espacio reservado. Si quedan bloques pendientes, el borrador sigue por validar.</p>`,form=>{
+    const other=db.sessions.find(entry=>entry.id===form.get('subject-swap-target'));
+    const plan=swapSubjects(db,db.sessions.find(entry=>entry.id===id),other);
+    if (!plan) throw new Error('El intercambio dejó de ser compatible. Vuelve a revisar las opciones.');
+    result=undefined;
+    setSessions(plan.sessions,`Intercambió ${name(row)} con ${name(other)}`);
+    notify(plan.pending.length?'Intercambio aplicado. Todavía hay bloques por reagrupar.':'Intercambio aplicado al borrador.');
+  },'Aplicar intercambio');
+}
+
 function editSession(id) {
   if (worker) return;
   const row = db.sessions.find(entry=>entry.id===id);
@@ -1380,9 +1505,10 @@ function editSession(id) {
   if (move?.swap && move.id!==id) { relocate(move.id,row.day,row.row,id); return; }
   const task = model().tasks[id];
   const regroup = !task || task.size!==row.slots.length;
+  const swapSubjectsAction=compatibleSubjectSwaps(db,row).length?btn('Intercambiar materias','swap-subjects',{id}):'';
   const canEditRoom = row.school===school&&isTechnology(get('subjects',row.subject)?.name)&&Boolean(technologySpace(db,school));
   const roomEditor = canEditRoom ? `<div class="session-room-editor">${fields(select('Uso del aula de Tecnología','session-room-use',roomUseChoices,usesTechnologySpace(get('schools',school),row.teacher)?'yes':'no'))}<p class="hint small-text">Se aplica a las clases de Tecnología de este docente en el plantel.</p></div>` : '';
-  modal('Editar sesión',`<p class="hint">${esc(task?.label ?? get('subjects',row.subject)?.name)} · ${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}</p>${regroup?'<p class="hint">Esta sesión requiere reagruparse según la distribución semanal. Puedes conservarla como referencia y generar un borrador compatible.</p>':''}${roomEditor}<div class="actions hint">${btn(row.locked?'Desbloquear':'Bloquear','lock',{id,disabled:regroup&&!row.locked})}${btn('Mover a…','move',{id,disabled:row.locked||regroup})}${btn('Intercambiar…','swap',{id,disabled:row.locked||regroup})}</div>`,canEditRoom ? form=>storeTechnologySpace(row.teacher,form.get('session-room-use')==='yes') : undefined,'Guardar uso del aula');
+  modal('Editar sesión',`<p class="hint">${esc(task?.label ?? get('subjects',row.subject)?.name)} · ${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}</p>${regroup?'<p class="hint">Esta sesión requiere reagruparse según la distribución semanal. Puedes conservarla como referencia y generar un borrador compatible.</p>':''}${roomEditor}<div class="actions hint">${btn(row.locked?'Desbloquear':'Bloquear','lock',{id,disabled:regroup&&!row.locked})}${btn('Mover a…','move',{id,disabled:row.locked||regroup})}${btn('Intercambiar…','swap',{id,disabled:row.locked||regroup})}${swapSubjectsAction}</div>`,canEditRoom ? form=>storeTechnologySpace(row.teacher,form.get('session-room-use')==='yes') : undefined,'Guardar uso del aula');
 }
 
 function relocate(id,day,row,swapId) {
@@ -1452,6 +1578,7 @@ $('#form').addEventListener('submit',event=>{
 
 document.addEventListener('change',({target})=>{
   const value=target.value;
+  if (target.name==='grade-teacher'||target.name==='grade-destination') $('#grade-options').textContent='';
   if (target.id==='technology-teacher') {
     technologyTeacher=value;
     $('#technology-use').value=usesTechnologySpace(get('schools',school),value)?'yes':'no';
@@ -1490,6 +1617,10 @@ document.addEventListener('click',event=>{
     redo:()=>{history.push(copy(db.sessions));result=undefined;setSessions(future.pop(),'Rehizo un cambio del horario',false);},
     'attach-teacher':attachTeacher,
     'subject-rules':openSubjectRules,
+    'grade-swaps':openGradeSwaps,
+    'scan-grade-swaps':showGradeSwaps,
+    'confirm-grade-swap':()=>confirmGradeSwap(...id.split('|')),
+    'swap-subjects':()=>openSubjectSwap(id),
     'save-technology-use':()=>storeTechnologySpace(technologyTeacher,$('#technology-use').value==='yes'),
     'remove-demo-teachers':removeDemoTeachers,
     'pdf-import':openPdfImport,
