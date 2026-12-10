@@ -205,7 +205,12 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
         return sum+(load.distinctDays ? Math.min(1,compatible) : compatible);
       },0);
       const needed = blocks.filter(block=>block===size).length;
-      if (needed>capacity) model.errors.push(`${label}: necesita ${needed*size} módulos en bloques de ${size} y dispone de ${capacity*size} compatibles.`);
+      if (needed>capacity) {
+        const missingDays=needed-capacity;
+        const hint=size===1&&load.distinctDays&&domains.get(2).length&&configured.includes(2) ?
+          ` Para mantener días distintos, prueba conservar al menos ${missingDays} ${missingDays===1?'doble adicional':'dobles adicionales'} o ampliar la disponibilidad.` : '';
+        model.errors.push(`${label}: necesita ${needed*size} módulos en bloques de ${size} y dispone de ${capacity*size} compatibles.${hint}`);
+      }
     }
   }
   for (const entry of [...quotas.values(), ...occupied.values()]) {
@@ -367,18 +372,25 @@ function solve(data, previous = [], options = {}) {
     if (candidate.status==='complete' || attempt===variants-1) break;
     const fallback=attempt===2 ? best : candidate;
     if (attempt!==1&&fallback.pendingOptionalDoubles?.length) {
-      if (attempt===2) {
-        plans.clear();
-        for (const [id,plan] of bestPlans) plans.set(id,plan);
+      const startingPlans=attempt===2 ? bestPlans : plans;
+      const splits=fallback.pendingOptionalDoubles.flatMap(({id,count})=>{
+        const blocks=startingPlans.get(id).blocks;
+        const triples=blocks.filter(size=>size===3).length;
+        const pairs=blocks.filter(size=>size===2).length;
+        // Keep enough pairs to cover the weekly load on the days the teacher can teach.
+        const eligible=choices.get(id).filter(pattern=>pattern.triples===triples&&pattern.pairs<pairs&&pattern.pairs>=pairs-count);
+        if (!eligible.length) return [];
+        const split=eligible.reduce((first,pattern)=>pattern.pairs<first.pairs ? pattern : first);
+        return [[id,split]];
+      });
+      if (splits.length) {
+        if (startingPlans!==plans) {
+          plans.clear();
+          for (const [id,plan] of startingPlans) plans.set(id,plan);
+        }
+        for (const [id,pattern] of splits) setPattern(original.loads[id],pattern);
+        continue;
       }
-      for (const {id,count} of fallback.pendingOptionalDoubles) {
-        const blocks=plans.get(id).blocks;
-        setPattern(original.loads[id],{
-          triples:blocks.filter(size=>size===3).length,
-          pairs:blocks.filter(size=>size===2).length-count
-        });
-      }
-      continue;
     }
     const pending=new Set(candidate.pendingLoads);
     for (const [id,patterns] of choices) {
