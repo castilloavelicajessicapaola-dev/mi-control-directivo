@@ -362,13 +362,17 @@ function solve(data, previous = [], options = {}) {
   const variants=flexible||[...choices.values()].some(patterns=>patterns.length>1) ? 4 : 1;
   const budget=Math.max(1,Math.floor((options.ms??2000)/variants));
   let best, bestScore, bestPlans;
-  if (seed.length) {
-    const seedModel=createModel({...data,sessions:seed});
-    const checked=review(seedModel,seed);
+  for (const existing of seed===previous ? [previous] : [previous,seed]) {
+    if (!existing.length) continue;
+    const seedModel=existing===previous ? original : createModel({...data,sessions:existing});
+    const checked=review(seedModel,existing);
     const keepsLocks=fixed.valid.every(old=>checked.valid.some(row=>row.locked&&row.load===old.load&&
       row.day===old.day&&row.start===old.start&&row.end===old.end&&row.room===old.room));
     if (keepsLocks&&checked.valid.length) {
-      best=scheduleReport(seedModel,checked.valid,[...seedModel.errors,...checked.errors]);
+      const baseline=scheduleReport(seedModel,checked.valid,[...seedModel.errors,...checked.errors]);
+      const difference=bestScore ? baseline.rank.findIndex((value,i)=>value!==bestScore[i]) : -1;
+      if (bestScore&&(difference===-1||baseline.rank[difference]<bestScore[difference])) continue;
+      best=baseline;
       bestScore=best.rank;
       bestPlans=new Map();
       for (const task of Object.values(seedModel.tasks)) {
@@ -379,7 +383,8 @@ function solve(data, previous = [], options = {}) {
   }
   for (let attempt=0;attempt<variants;attempt++) {
     const model=createModel(data,plans);
-    const candidate=solveBlocks(model,best?.sessions??seed,matchFixedSessions(model,fixed.valid),{
+    const searchSeed=attempt===0&&options.seed ? seed : best?.sessions??seed;
+    const candidate=solveBlocks(model,searchSeed,matchFixedSessions(model,fixed.valid),{
       ...options,ms:budget,attempt:attempt+(options.searchRound??0)
     });
     const counts=candidate.rank??scheduleScore(model,candidate.sessions);
@@ -1257,6 +1262,27 @@ function approvedDayLoads() {
   return matches.every(Boolean) ? matches : null;
 }
 
+function savedWindowIssue(model,load,day,start,end) {
+  if (!load) return 'La carga ya no existe.';
+  const group=model.groups[load.group];
+  const turn=model.turns[group?.turn];
+  if (!turn?.days.includes(day)) return 'Ese día no está activo en el turno del grupo.';
+  const teacher=model.teachers[load.teacher];
+  if (!teacher||!model.loadSlots.has(load.id)) return 'Revisa la carga, el docente o el aula asignada.';
+  const slots=turn.rows.filter(row=>row.start<end&&start<row.end);
+  if (slots.some(row=>row.break)) return 'El tramo coincide con un receso.';
+  if (slots[0]?.start!==start||slots.at(-1)?.end!==end||
+      slots.some((row,i)=>i>0&&row.start!==slots[i-1].end)) return 'Las horas de los módulos del turno cambiaron.';
+  const unavailable=slots.filter(row=>['no','partial'].includes(moduleAvailability(teacher,`${turn.id}|${day}|${row.id}`)));
+  if (unavailable.length) {
+    const periods=unavailable.map(row=>`${clock(row.start)}–${clock(row.end)}`).join(', ');
+    return `Disponibilidad del docente insuficiente en ${periods}.`;
+  }
+  if ((teacher.commitments??[]).some(block=>block.day===day&&start<pdfMinutes(block.end)+teacher.travel&&
+      end+teacher.travel>pdfMinutes(block.start))) return 'Coincide con un compromiso del docente o con su margen de traslado.';
+  return 'La distribución vigente de la carga requiere bloques distintos.';
+}
+
 function applyApprovedDayProposal() {
   if (worker||version!=='draft') return;
   const approved=approvedDayLoads();
@@ -1271,11 +1297,26 @@ function applyApprovedDayProposal() {
   const model=createModel(next,plans);
   const issues=model.errors.filter(error=>!model.capacityErrors.includes(error));
   const describe=(id,day,start,end)=>`${model.tasks[id]?.label??'Asignación que cambió'} · ${DAYS[day]} ${clock(start)}–${clock(end)}`;
-  const rows=approvedDayProposal.rows.map(([id,day,row,start,end])=>{
-    const task=model.tasks[id];
-    const candidate=placement(task,day,row);
-    if (candidate?.school===school&&candidate.start===start&&candidate.end===end) return candidate;
-    issues.push(`${describe(id,day,start,end)}: el horario original ya no está disponible para esta carga.`);
+  const tasksByLoad=new Map();
+  for (const task of Object.values(model.tasks)) {
+    if (!tasksByLoad.has(task.load)) tasksByLoad.set(task.load,[]);
+    tasksByLoad.get(task.load).push(task);
+  }
+  const matched=new Set();
+  const rows=approvedDayProposal.rows.map(([id,day,,start,end])=>{
+    const loadId=id.slice(0,id.lastIndexOf(':'));
+    const tasks=tasksByLoad.get(loadId)??[];
+    const preferred=model.tasks[id];
+    const options=preferred ? [preferred,...tasks.filter(task=>task!==preferred)] : tasks;
+    for (const task of options) {
+      if (task.school!==school||matched.has(task.id)) continue;
+      const slot=task.domain.find(slot=>slot.day===day&&slot.start===start&&slot.end===end);
+      if (slot) {
+        matched.add(task.id);
+        return scheduledSlot(task,slot);
+      }
+    }
+    issues.push(`${describe(id,day,start,end)}: ${savedWindowIssue(model,model.loads[loadId],day,start,end)}`);
     return null;
   });
   const fixed=current.filter(row=>row.locked);
@@ -2422,4 +2463,3 @@ render();
 if (mode==='demo' && db.loads.length && !db.sessions.length) generate();
 </script></body>
 </html>
-
