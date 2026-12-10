@@ -1200,13 +1200,14 @@ function changed(event) {
 
 function stopWorker() { worker?.terminate(); worker = undefined; }
 
-function generate(continueSearch=false) {
+function generate(continueSearch=false,recovery=null) {
   if (worker) { stopWorker(); render(); notify('Generación cancelada.'); return; }
   if (!db.loads.length) { notify('Registra la carga horaria antes de generar.'); return; }
   const revision = db.version;
   const previousResult=result?.resume??result;
   const seed=previousResult?.revision===revision&&previousResult.rank&&previousResult.status!=='complete' ? previousResult : null;
   const searchRound=seed ? (seed.searchRound??0)+1 : 0;
+  const recoveryIssues=recovery?.issues??result?.recoveryIssues;
   const active = new Worker(portableWorker);
   worker = active;
   render();
@@ -1217,13 +1218,13 @@ function generate(continueSearch=false) {
     if (seed && data.status!=='complete') {
       const changed=data.rank?.findIndex((value,i)=>value!==seed.rank[i])??-1;
       if (changed===-1 || data.rank[changed]<seed.rank[changed]) {
-        result={...seed,searchRound};
+        result={...seed,searchRound,recoveryIssues};
         render();
         notify('La búsqueda terminó. Sigue disponible la mejor propuesta anterior.');
         return;
       }
     }
-    result = {...data,revision,searchRound};
+    result = {...data,revision,searchRound,recoveryIssues};
     if (data.status === 'complete') {
       try { setSessions(data.sessions, 'Generó un horario completo'); } catch (error) { notify(error.message); }
     }
@@ -1231,8 +1232,8 @@ function generate(continueSearch=false) {
   };
   active.onerror = () => { stopWorker(); render(); notify('No se pudo iniciar el motor de horarios.'); };
   const modules=db.loads.reduce((sum,load)=>sum+load.count,0);
-  active.postMessage({data:db,previous:db.sessions,options:{ms:continueSearch&&seed ? 26000 : modules>=180 ? 12000 : 3600,preference,searchRound,
-    ...(seed ? {seed:seed.sessions} : {})}});
+  active.postMessage({data:db,previous:db.sessions,options:{ms:recovery||continueSearch&&seed ? 26000 : modules>=180 ? 12000 : 3600,preference,searchRound,
+    ...(recovery?.sessions.length ? {seed:recovery.sessions} : seed ? {seed:seed.sessions} : {})}});
 }
 
 function setSessions(sessions, event, remember = true) {
@@ -1268,15 +1269,20 @@ function applyApprovedDayProposal() {
   const plans=savedBlockPlans(elsewhere);
   for (const [id,configured,blocks] of approvedDayProposal.plans) plans.set(id,{configured,blocks});
   const model=createModel(next,plans);
+  const issues=model.errors.filter(error=>!model.capacityErrors.includes(error));
+  const describe=(id,day,start,end)=>`${model.tasks[id]?.label??'Asignación que cambió'} · ${DAYS[day]} ${clock(start)}–${clock(end)}`;
   const rows=approvedDayProposal.rows.map(([id,day,row,start,end])=>{
     const task=model.tasks[id];
     const candidate=placement(task,day,row);
-    return candidate?.school===school&&candidate.start===start&&candidate.end===end ? candidate : null;
+    if (candidate?.school===school&&candidate.start===start&&candidate.end===end) return candidate;
+    issues.push(`${describe(id,day,start,end)}: el horario original ya no está disponible para esta carga.`);
+    return null;
   });
   const fixed=current.filter(row=>row.locked);
   for (const old of fixed) {
     const match=rows.find(row=>row&&row.load===old.load&&row.day===old.day&&row.start===old.start&&row.end===old.end&&row.room===old.room);
     if (match) match.locked=true;
+    else issues.push(`${describe(old.id,old.day,old.start,old.end)}: la sesión está bloqueada en el borrador actual.`);
   }
   const assigned=rows.filter(Boolean).reduce((sum,row)=>sum+row.slots.length,0);
   const currentModel=createModel(next);
@@ -1284,20 +1290,29 @@ function applyApprovedDayProposal() {
   const currentCount=currentValid.reduce((sum,row)=>sum+(row.school===school ? row.slots.length : 0),0);
   const compatible=rows.every(Boolean)&&assigned>=currentCount&&assigned===approvedDayProposal.modules&&
     model.errors.length===model.capacityErrors.length&&rows.filter(row=>row.locked).length===fixed.length;
-  if (compatible) {
-    const checked=review(model,[...elsewhere,...rows]);
-    if (!checked.errors.length&&!requiredDoubleIssues(model,checked.valid).length) next.sessions=checked.valid;
+  const checked=review(model,[...elsewhere,...rows.filter(Boolean)]);
+  const required=compatible ? requiredDoubleIssues(model,checked.valid) : [];
+  if (compatible&&!checked.errors.length&&!required.length) {
+    next.sessions=checked.valid;
   }
   const usedProposal=next.sessions!==db.sessions;
-  if (!usedProposal&&!changes.length) {
-    notify('La propuesta verificada no es compatible con los bloqueos o la disponibilidad actuales. Se conserva el borrador.');
+  if (usedProposal||changes.length) {
+    db=next;
+    changed(usedProposal ? 'Aplicó las excepciones de días y la propuesta de 395 módulos' : 'Aplicó las excepciones de días en Español y Geografía');
+  }
+  validateDraft();
+  if (usedProposal) {
+    notify('Propuesta aplicada al borrador. 395 módulos programados y 13 pendientes.');
     return;
   }
-  db=next;
-  changed(usedProposal ? 'Aplicó las excepciones de días y la propuesta de 395 módulos' : 'Aplicó las excepciones de días en Español y Geografía');
-  validateDraft();
-  notify(usedProposal ? 'Propuesta aplicada al borrador. 395 módulos programados y 13 pendientes.' :
-    'Se aplicó el ajuste en las cinco cargas. El borrador se conserva. Puedes generar otra propuesta con los datos actuales.');
+  if (currentCount>=approvedDayProposal.modules) {
+    notify('Se conserva el borrador actual, que ya tiene 395 módulos o más.');
+    return;
+  }
+  const recoveryIssues=[...new Set([...issues,...checked.errors,...required])];
+  result={...result,recoveryIssues};
+  notify('Adaptando la propuesta a los bloqueos y la disponibilidad actuales.');
+  generate(true,{sessions:checked.valid,issues:recoveryIssues});
 }
 
 function downloadScheduleDiagnostic() {
@@ -1346,7 +1361,9 @@ function scheduleResultMarkup(result) {
   const retry=result.rank&&result.status!=='complete'&&result.sessions.length ?
     btn('Seguir buscando','continue-generation',{class:'small',disabled:!!worker}) : '';
   const diagnostic=result.status!=='complete' ? btn('Descargar diagnóstico sin nombres','download-diagnostic',{class:'small'}) : '';
-  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}<div class="inline">${retry}${apply}${diagnostic}</div></div>`;
+  const recovery=result.recoveryIssues?.length ? `<details><summary>Por qué se adaptó la propuesta guardada</summary><ul>${
+    result.recoveryIssues.map(text=>`<li>${esc(text)}</li>`).join('')}</ul></details>` : '';
+  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}${recovery}<div class="inline">${retry}${apply}${diagnostic}</div></div>`;
 }
 
 let technologyTeacher = '';
@@ -2405,3 +2422,4 @@ render();
 if (mode==='demo' && db.loads.length && !db.sessions.length) generate();
 </script></body>
 </html>
+
