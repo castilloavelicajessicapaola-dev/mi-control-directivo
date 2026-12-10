@@ -1229,8 +1229,9 @@ function generate(continueSearch=false,recovery=null) {
         return;
       }
     }
-    result = {...data,revision,searchRound,recoveryIssues};
-    if (data.status === 'complete') {
+    const firstDemo=mode==='demo'&&!db.sessions.length;
+    result = {...data,revision,searchRound,recoveryIssues,readyToApply:data.status==='complete'&&!firstDemo};
+    if (data.status === 'complete'&&firstDemo) {
       try { setSessions(data.sessions, 'Generó un horario completo'); } catch (error) { notify(error.message); }
     }
     render();
@@ -1247,6 +1248,22 @@ function setSessions(sessions, event, remember = true) {
   save(event);
   move = undefined;
   render();
+}
+
+function applyGeneratedProposal() {
+  if (worker||version!=='draft'||result?.revision!==db.version||result.validation) return;
+  const proposal=result.sessions;
+  const candidate=createModel({...db,sessions:proposal});
+  const checked=review(candidate,proposal);
+  const keepsLocks=db.sessions.filter(row=>row.locked).every(old=>checked.valid.some(row=>row.locked&&
+    row.load===old.load&&row.teacher===old.teacher&&row.room===old.room&&row.day===old.day&&row.start===old.start&&row.end===old.end));
+  if (!keepsLocks||checked.errors.length||candidate.errors.some(error=>!candidate.capacityErrors.includes(error))) {
+    notify('La propuesta ya no es compatible. Vuelve a validar el borrador.');
+    return;
+  }
+  const action=result.readyToApply ? 'Aplicó el horario completo' : 'Aplicó una propuesta parcial';
+  setSessions(checked.valid,action);
+  validateDraft();
 }
 
 function scheduleSource() {
@@ -1556,7 +1573,7 @@ function reviewRelocations(expandedSearch=false) {
   if (final.errors.length) { notify('No encontré una combinación válida de reubicaciones.'); return; }
   const projected=sessions.reduce((sum,row)=>sum+row.slots.length,0);
   const planned=result.sessions.reduce((sum,row)=>sum+row.slots.length,0)+result.pendingModules;
-  result={...result,relocationAdvice:{changes,projected,planned,reviewed:Math.min(12,pending.length),total:pending.length,expandedSearch,
+  result={...result,relocationAdvice:{changes,projected,planned,sessions:final.valid,reviewed:Math.min(12,pending.length),total:pending.length,expandedSearch,
     completeSessions:projected===planned ? final.valid : null}};
   render();
 }
@@ -1640,6 +1657,58 @@ function availabilityAdviceMarkup(options) {
     ${table(['Carga pendiente','Horario propuesto','Tramo que debe confirmar el docente'],rows)}</details>`;
 }
 
+function scheduleChanges(before,after) {
+  const location=row=>JSON.stringify([row.load,row.teacher,row.group,row.subject,row.room,row.turn,row.day,row.start,row.end]);
+  const groups=new Map();
+  function collect(rows,other,side) {
+    const unchanged=new Set(other.map(location));
+    for (const row of rows) {
+      if (unchanged.has(location(row))) continue;
+      const key=JSON.stringify([row.load,row.teacher,row.group,row.subject]);
+      if (!groups.has(key)) groups.set(key,{row,before:[],after:[]});
+      groups.get(key)[side].push(row);
+    }
+  }
+  collect(before,after,'before');
+  collect(after,before,'after');
+  const sizeSignature=rows=>rows.map(row=>row.slots.length).sort().join();
+  return [...groups.values()].map(({row,before,after})=>{
+    const label=[get('subjects',row.subject)?.name,get('groups',row.group)?.name,get('teachers',row.teacher)?.name].filter(Boolean).join(' · ');
+    const type=!before.length ? 'Agregada' : !after.length ? 'Retirada' :
+      sizeSignature(before)===sizeSignature(after) ? 'Reubicada' : 'Redistribuida';
+    return {label,type,before,after};
+  }).sort((a,b)=>groupOrder.compare(a.label,b.label));
+}
+
+function compareScheduleProposal() {
+  if (worker||version!=='draft'||result?.revision!==db.version) return;
+  const simulated=result.relocationAdvice?.sessions;
+  const proposal=simulated??(!result.validation ? result.sessions : null);
+  if (!proposal) return;
+  const currentModel=createModel(db);
+  const before=review(currentModel,db.sessions).valid.filter(row=>row.school===school);
+  const after=proposal.filter(row=>row.school===school);
+  const groups=new Set(db.groups.filter(group=>currentModel.turns[group.turn]?.school===school).map(group=>group.id));
+  const planned=db.loads.reduce((sum,load)=>sum+(groups.has(load.group) ? load.count : 0),0);
+  const modules=rows=>rows.reduce((sum,row)=>sum+row.slots.length,0);
+  const current=modules(before), proposed=modules(after);
+  const changes=scheduleChanges(before,after);
+  const windows=rows=>rows.length ? [...rows].sort((a,b)=>a.day-b.day||a.start-b.start).map(row=>{
+    const room=get('rooms',row.room)?.name;
+    return esc(`${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}${room ? ' · '+room : ''}`);
+  }).join('<br>') : '—';
+  const summary=table(['Indicador','Borrador','Propuesta'],[
+    ['Módulos programados',current,proposed],
+    ['Módulos pendientes',Math.max(0,planned-current),Math.max(0,planned-proposed)]
+  ]);
+  const detail=changes.length ? table(['Carga','Cambio','Borrador','Propuesta'],changes.map(row=>
+    [esc(row.label),esc(row.type),windows(row.before),windows(row.after)])) :
+    '<p class="hint">Las dos opciones tienen las mismas sesiones y horarios en este plantel.</p>';
+  modal('Comparar borrador y propuesta',summary+
+    (simulated ? '<p class="hint">La propuesta corresponde a una simulación que puede requerir confirmaciones de disponibilidad.</p>' : '')+
+    `<p class="hint">${changes.length} ${changes.length===1?'carga con cambios':'cargas con cambios'} en el horario del plantel.</p>${detail}`);
+}
+
 function scheduleResultMarkup(result) {
   const extras=result.details ? [...(result.requiredIssues??[]),...(result.invalidLoads??[]).map(label=>`${label}: revisa la configuración de la asignación.`)] : result.pending;
   const groups=(result.details??[]).map(entry=>{
@@ -1653,8 +1722,10 @@ function scheduleResultMarkup(result) {
   const summary=modules ? modules+(result.invalidLoads?.length ? '' : sessions) : 'Asignaciones pendientes';
   const details=groups.length||extras.length ? `<details open><summary>${summary}</summary><ul>${extras.map(text=>`<li>${esc(text)}</li>`).join('')}${groups.join('')}</ul></details>` : '';
   const errors=result.errors.length ? `<ul>${result.errors.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>` : '';
-  const apply=!result.validation&&result.status!=='complete'&&result.sessions.length&&!result.errors.some(error=>error.includes('admite')) ?
-    btn('Usar propuesta parcial','use-partial',{class:'small',disabled:!!worker}) : '';
+  const apply=!result.validation&&result.revision===db.version&&(result.readyToApply||result.status!=='complete')&&result.sessions.length&&!result.errors.some(error=>error.includes('admite')) ?
+    btn(result.readyToApply?'Usar propuesta completa':'Usar propuesta parcial','use-generated-schedule',{class:'small',disabled:!!worker}) : '';
+  const compare=result.revision===db.version&&(result.relocationAdvice?.sessions||!result.validation&&result.sessions.length) ?
+    btn('Comparar con el borrador','compare-schedule-proposal',{class:'small',disabled:!!worker}) : '';
   const retry=result.rank&&result.status!=='complete'&&result.sessions.length ?
     btn('Seguir buscando','continue-generation',{class:'small',disabled:!!worker}) : '';
   const diagnostic=result.status!=='complete' ? btn('Descargar diagnóstico sin nombres','download-diagnostic',{class:'small'}) : '';
@@ -1671,7 +1742,8 @@ function scheduleResultMarkup(result) {
     btn('Confirmar y aplicar propuesta','confirm-schedule-closure',{class:'primary small',disabled:!!worker}) : '';
   const recovery=result.recoveryIssues?.length ? `<details><summary>Por qué se adaptó la propuesta guardada</summary><ul>${
     result.recoveryIssues.map(text=>`<li>${esc(text)}</li>`).join('')}</ul></details>` : '';
-  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}${recovery}${advice}${relocations}<div class="inline">${retry}${apply}${availability}${reviewMoves}${searchClosure}${confirmClosure}${diagnostic}</div></div>`;
+  const title=result.readyToApply ? 'Propuesta completa disponible' : statusText[result.status];
+  return `<div class="notice"><strong>${title}</strong>${errors}${details}${recovery}${advice}${relocations}<div class="inline">${retry}${compare}${apply}${availability}${reviewMoves}${searchClosure}${confirmClosure}${diagnostic}</div></div>`;
 }
 
 let technologyTeacher = '';
@@ -1790,7 +1862,7 @@ function renderSchedule() {
     const consecutive=reviewed.errors.filter(error=>error.includes('módulos consecutivos'));
     if (consecutive.length) notices.push(`<div class="notice"><strong>Revisa las secuencias del borrador</strong><ul>${consecutive.map(error=>`<li>${esc(error)}</li>`).join('')}</ul></div>`);
   }
-  if (draft && result && (result.errors.length || result.pending.length || result.details?.length)) notices.push(scheduleResultMarkup(result));
+  if (draft && result && (result.readyToApply || result.errors.length || result.pending.length || result.details?.length)) notices.push(scheduleResultMarkup(result));
   if (move) {
     const moving=db.sessions.find(row=>row.id===move.id);
     const task=dataModel.tasks[move.id];
@@ -2655,7 +2727,8 @@ document.addEventListener('click',event=>{
     'confirm-schedule-closure':openClosureConfirmation,
     'approved-day-proposal':applyApprovedDayProposal,
     'download-diagnostic':downloadScheduleDiagnostic,
-    'use-partial':()=>{const rows=result.sessions;setSessions(rows,'Aplicó una propuesta parcial');},
+    'use-generated-schedule':applyGeneratedProposal,
+    'compare-schedule-proposal':compareScheduleProposal,
     undo:()=>{future.push(copy(db.sessions));result=undefined;setSessions(history.pop(),'Deshizo un cambio del horario',false);},
     redo:()=>{history.push(copy(db.sessions));result=undefined;setSessions(future.pop(),'Rehizo un cambio del horario',false);},
     'attach-teacher':attachTeacher,
