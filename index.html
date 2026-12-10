@@ -1303,6 +1303,7 @@ function applyApprovedDayProposal() {
     tasksByLoad.get(task.load).push(task);
   }
   const matched=new Set();
+  const rejected=[];
   const rows=approvedDayProposal.rows.map(([id,day,,start,end])=>{
     const loadId=id.slice(0,id.lastIndexOf(':'));
     const tasks=tasksByLoad.get(loadId)??[];
@@ -1316,6 +1317,7 @@ function applyApprovedDayProposal() {
         return scheduledSlot(task,slot);
       }
     }
+    rejected.push({id,loadId,day,start,end});
     issues.push(`${describe(id,day,start,end)}: ${savedWindowIssue(model,model.loads[loadId],day,start,end)}`);
     return null;
   });
@@ -1351,9 +1353,22 @@ function applyApprovedDayProposal() {
     return;
   }
   const recoveryIssues=[...new Set([...issues,...checked.errors,...required])];
+  const seed=[...checked.valid];
+  const usedTasks=new Set(seed.map(row=>row.id));
+  const lockedIds=new Set(next.sessions.filter(row=>row.locked).map(row=>row.id));
+  for (const {loadId,day,start,end} of rejected) {
+    const tasks=(tasksByLoad.get(loadId)??[]).filter(task=>task.school===school&&!usedTasks.has(task.id)&&!lockedIds.has(task.id));
+    for (const task of tasks.sort((a,b)=>Number(b.requiredDouble)-Number(a.requiredDouble)||b.size-a.size)) {
+      const slot=task.domain.find(slot=>slot.day===day&&slot.start>=start&&slot.end<=end&&
+        !conflict(model,scheduledSlot(task,slot),[...seed,...fixed]));
+      if (!slot) continue;
+      seed.push(scheduledSlot(task,slot));
+      usedTasks.add(task.id);
+    }
+  }
   result={...result,recoveryIssues};
   notify('Adaptando la propuesta a los bloqueos y la disponibilidad actuales.');
-  generate(true,{sessions:checked.valid,issues:recoveryIssues});
+  generate(true,{sessions:seed,issues:recoveryIssues});
 }
 
 function downloadScheduleDiagnostic() {
@@ -1384,6 +1399,192 @@ function downloadScheduleDiagnostic() {
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
+function reviewAvailabilityOptions() {
+  if (worker||!result||result.revision!==db.version) return;
+  const current=createModel({...db,sessions:result.sessions});
+  const scheduled=review(current,result.sessions).valid;
+  const assigned=new Set(scheduled.map(row=>row.id));
+  const open=createModel({...db,sessions:scheduled,teachers:db.teachers.map(teacher=>
+    ({...teacher,availability:{},availabilityFromSchedule:{}}))});
+  const choices=[];
+  for (const task of Object.values(current.tasks)) {
+    if (assigned.has(task.id)) continue;
+    const expanded=open.tasks[task.id];
+    if (!expanded) continue;
+    const teacher=current.teachers[task.teacher];
+    const turn=current.turns[task.turn];
+    const slots=expanded.domain.flatMap(slot=>{
+      const unavailable=turn.rows.slice(slot.row,slot.row+task.size).filter(row=>
+        ['no','partial'].includes(moduleAvailability(teacher,`${task.turn}|${slot.day}|${row.id}`)));
+      const row=scheduledSlot(task,slot);
+      if (!unavailable.length||conflict(current,row,scheduled)) return [];
+      return [{row,unavailable:unavailable.map(({start,end})=>({start,end}))}];
+    });
+    if (slots.length) choices.push({task,slots});
+  }
+  choices.sort((a,b)=>a.slots.length-b.slots.length||b.task.size-a.task.size);
+  const picked=[], rows=[];
+  const remaining=Array(choices.length+1).fill(0);
+  for (let i=choices.length-1;i>=0;i--) remaining[i]=remaining[i+1]+choices[i].task.size;
+  let best=[], bestCount=0, attempts=0;
+  function search(index,count) {
+    if (++attempts>4500||count+remaining[index]<=bestCount) return;
+    if (count>bestCount) { best=[...picked]; bestCount=count; }
+    if (index===choices.length) return;
+    const {task,slots}=choices[index];
+    for (const option of slots) {
+      if (conflict(current,option.row,rows)) continue;
+      picked.push(option);
+      rows.push(option.row);
+      search(index+1,count+task.size);
+      rows.pop();
+      picked.pop();
+    }
+    search(index+1,count);
+  }
+  search(0,0);
+  result={...result,availabilityAdvice:best.sort((a,b)=>a.row.day-b.row.day||a.row.start-b.row.start).map(({row,unavailable})=>
+    ({label:current.tasks[row.id].label,day:row.day,start:row.start,end:row.end,unavailable,row}))};
+  render();
+}
+
+function findRelocation(model,open,agenda,target,maxMoves,confirm,extraConfirmations=null) {
+  const protectedIds=new Set();
+  let attempts=0;
+  function insert(waiting,moves,confirmations) {
+    if (!waiting.length) return true;
+    if (++attempts>6000) return false;
+    const [task,...rest]=waiting;
+    const expanded=extraConfirmations!==null||confirm&&task===target;
+    const domain=expanded ? open.tasks[task.id]?.domain??[] : task.domain;
+    const options=[];
+    for (const slot of domain) {
+      const candidate=scheduledSlot(task,slot);
+      const needed=extraConfirmations===null ? 0 : pendingAvailability(model,candidate).length;
+      if (needed>confirmations) continue;
+      const related=[...agenda.values()].filter(row=>row.day===candidate.day&&
+        (row.teacher===candidate.teacher||row.group===candidate.group||candidate.room&&row.room===candidate.room));
+      const blockers=related.filter(row=>conflict(model,candidate,[row]));
+      if (blockers.length>moves||blockers.some(row=>row.locked||protectedIds.has(row.id))) continue;
+      if (conflict(model,candidate,related.filter(row=>!blockers.includes(row)))) continue;
+      options.push({candidate,blockers,needed});
+    }
+    options.sort((a,b)=>a.needed-b.needed||a.blockers.length-b.blockers.length);
+    for (const {candidate,blockers,needed} of options) {
+      for (const row of blockers) agenda.delete(row.id);
+      agenda.set(candidate.id,candidate);
+      protectedIds.add(candidate.id);
+      const displaced=blockers.map(row=>model.tasks[row.id]).sort((a,b)=>a.domain.length-b.domain.length);
+      if (insert([...displaced,...rest],moves-blockers.length,confirmations-needed)) return true;
+      protectedIds.delete(candidate.id);
+      agenda.delete(candidate.id);
+      for (const row of blockers) agenda.set(row.id,row);
+    }
+    return false;
+  }
+  return insert([target],maxMoves,extraConfirmations??0);
+}
+
+function pendingAvailability(model,session) {
+  const teacher=model.teachers[session.teacher];
+  const turn=model.turns[session.turn];
+  return turn.rows.slice(session.row,session.row+session.slots.length).filter(row=>
+    ['no','partial'].includes(moduleAvailability(teacher,`${session.turn}|${session.day}|${row.id}`)));
+}
+
+function reviewRelocations(expandedSearch=false) {
+  if (worker||!result||result.revision!==db.version) return;
+  const simulation=copy(db);
+  const proposed=result.availabilityAdvice??[];
+  for (const {row} of proposed) {
+    const teacher=simulation.teachers.find(teacher=>teacher.id===row.teacher);
+    teacher.availability??={};
+    for (const id of row.slots) teacher.availability[`${row.turn}|${row.day}|${id}`]='yes';
+  }
+  simulation.sessions=[...result.sessions,...proposed.map(({row})=>({...row,locked:true}))];
+  const current=createModel(simulation);
+  const verified=review(current,simulation.sessions);
+  if (verified.errors.length) { notify('Valida el borrador antes de simular reubicaciones.'); return; }
+  const open=createModel({...simulation,teachers:simulation.teachers.map(teacher=>
+    ({...teacher,availability:{},availabilityFromSchedule:{}}))});
+  const agenda=new Map(verified.valid.map(row=>[row.id,row]));
+  const pending=Object.values(current.tasks).filter(task=>!agenda.has(task.id));
+  const changes=[];
+  function confirmForSimulation(row) {
+    const unavailable=pendingAvailability(current,row);
+    const teacher=current.teachers[row.teacher];
+    teacher.availability??={};
+    for (const period of unavailable) teacher.availability[`${row.turn}|${row.day}|${period.id}`]='yes';
+    return unavailable;
+  }
+  function recordChange(target,original,protectMoves) {
+    const added=agenda.get(target.id);
+    const unavailable=confirmForSimulation(added);
+    const moves=[...original.values()].flatMap(row=>{
+      const after=agenda.get(row.id);
+      if (row.day===after.day&&row.row===after.row) return [];
+      const unavailable=confirmForSimulation(after);
+      if (protectMoves) agenda.set(after.id,{...after,locked:true});
+      return [{label:current.tasks[row.id].label,before:row,after,unavailable}];
+    });
+    agenda.set(added.id,{...added,locked:true});
+    changes.push({label:target.label,added,unavailable,moves});
+  }
+  for (const target of pending.slice(0,12)) {
+    const original=new Map(agenda);
+    let placed=false;
+    for (const confirm of [false,true]) {
+      for (let count=0;!placed&&count<=3;count++) placed=findRelocation(current,open,agenda,target,count,confirm);
+      if (placed) break;
+    }
+    if (placed) recordChange(target,original,false);
+  }
+  if (expandedSearch) {
+    for (const target of pending.filter(task=>!agenda.has(task.id)).slice(0,12)) {
+      const original=new Map(agenda);
+      let placed=false;
+      for (let confirmations=0;!placed&&confirmations<=3;confirmations++) {
+        for (let moves=0;!placed&&moves<=4;moves++) {
+          placed=findRelocation(current,open,agenda,target,moves,true,confirmations);
+        }
+      }
+      if (placed) recordChange(target,original,true);
+    }
+  }
+  const sessions=[...agenda.values()];
+  const final=review(createModel({...simulation,sessions}),sessions);
+  if (final.errors.length) { notify('No encontré una combinación válida de reubicaciones.'); return; }
+  const projected=sessions.reduce((sum,row)=>sum+row.slots.length,0);
+  const planned=result.sessions.reduce((sum,row)=>sum+row.slots.length,0)+result.pendingModules;
+  result={...result,relocationAdvice:{changes,projected,planned,reviewed:Math.min(12,pending.length),total:pending.length,expandedSearch}};
+  render();
+}
+
+function relocationAdviceMarkup(advice) {
+  const window=row=>`${DAYS[row.day]} ${clock(row.start)}–${clock(row.end)}`;
+  const rows=advice.changes.map(({label,added,unavailable,moves})=>{
+    const confirmations=[{label,row:added,unavailable},...moves.map(move=>({...move,row:move.after}))].filter(item=>item.unavailable.length);
+    return [esc(label),esc(window(added)),
+      moves.length ? moves.map(({label,before,after})=>esc(`${label} · ${window(before)} a ${window(after)}`)).join('<br>') : 'Sin reubicaciones',
+      confirmations.length ? confirmations.map(({label,row,unavailable})=>esc(`${label} · ${DAYS[row.day]} ${unavailable.map(period=>`${clock(period.start)}–${clock(period.end)}`).join(', ')}`)).join('<br>') : 'Sin confirmación adicional'];
+  });
+  const detail=rows.length ? table(['Carga pendiente','Horario propuesto','Sesiones que se moverían','Tramo por confirmar'],rows) :
+    '<p class="hint">No se encontraron opciones con hasta tres movimientos por sesión pendiente.</p>';
+  return `<details open><summary>Simulación de reubicaciones</summary>
+    <p class="hint">Horario simulado de ${advice.projected} de ${advice.planned} módulos. Se revisaron ${advice.reviewed} de ${advice.total} sesiones pendientes tras incorporar, en la simulación, los tramos por confirmar que se muestran arriba. Los cambios se presentan en el orden en que se probaron.</p>${detail}</details>`;
+}
+
+function availabilityAdviceMarkup(options) {
+  if (!options.length) return '<p class="hint">No encontré un hueco que se libere solo con confirmar disponibilidad. Para estos pendientes hay que revisar cruces, bloqueos o la distribución de los bloques.</p>';
+  const rows=options.map(({label,day,start,end,unavailable})=>[
+    esc(label),esc(`${DAYS[day]} ${clock(start)}–${clock(end)}`),
+    esc(unavailable.map(row=>`${clock(row.start)}–${clock(row.end)}`).join(', '))
+  ]);
+  return `<details open><summary>${options.length} ${options.length===1?'sesión por confirmar':'sesiones por confirmar'}</summary>
+    <p class="hint">Estas opciones caben juntas en el horario mostrado si los docentes confirman los tramos indicados. La consulta no cambia la disponibilidad ni el horario.</p>
+    ${table(['Carga pendiente','Horario propuesto','Tramo que debe confirmar el docente'],rows)}</details>`;
+}
+
 function scheduleResultMarkup(result) {
   const extras=result.details ? [...(result.requiredIssues??[]),...(result.invalidLoads??[]).map(label=>`${label}: revisa la configuración de la asignación.`)] : result.pending;
   const groups=(result.details??[]).map(entry=>{
@@ -1402,9 +1603,18 @@ function scheduleResultMarkup(result) {
   const retry=result.rank&&result.status!=='complete'&&result.sessions.length ?
     btn('Seguir buscando','continue-generation',{class:'small',disabled:!!worker}) : '';
   const diagnostic=result.status!=='complete' ? btn('Descargar diagnóstico sin nombres','download-diagnostic',{class:'small'}) : '';
+  const availability=result.pendingSessions&&result.revision===db.version&&result.availabilityAdvice===undefined ?
+    btn('Revisar disponibilidad pendiente','review-pending-availability',{class:'small',disabled:!!worker}) : '';
+  const advice=result.availabilityAdvice!==undefined ? availabilityAdviceMarkup(result.availabilityAdvice) : '';
+  const relocations=result.relocationAdvice ? relocationAdviceMarkup(result.relocationAdvice) : '';
+  const reviewMoves=result.pendingSessions&&result.revision===db.version&&result.availabilityAdvice!==undefined&&!result.relocationAdvice ?
+    btn('Simular reubicaciones','review-relocations',{class:'small',disabled:!!worker}) : '';
+  const searchClosure=result.revision===db.version&&result.relocationAdvice&&!result.relocationAdvice.expandedSearch&&
+    result.relocationAdvice.projected<result.relocationAdvice.planned ?
+    btn('Buscar cierre del horario','search-schedule-closure',{class:'small',disabled:!!worker}) : '';
   const recovery=result.recoveryIssues?.length ? `<details><summary>Por qué se adaptó la propuesta guardada</summary><ul>${
     result.recoveryIssues.map(text=>`<li>${esc(text)}</li>`).join('')}</ul></details>` : '';
-  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}${recovery}<div class="inline">${retry}${apply}${diagnostic}</div></div>`;
+  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}${recovery}${advice}${relocations}<div class="inline">${retry}${apply}${availability}${reviewMoves}${searchClosure}${diagnostic}</div></div>`;
 }
 
 let technologyTeacher = '';
@@ -2382,6 +2592,9 @@ document.addEventListener('click',event=>{
     cfg:()=>{cfg=id;render();}, generate, validate:validateDraft, publish, duplicate, print:()=>window.print(),
     'open-version':()=>{version=id;pickPage('horario');},
     'continue-generation':()=>generate(true),
+    'review-pending-availability':reviewAvailabilityOptions,
+    'review-relocations':()=>reviewRelocations(),
+    'search-schedule-closure':()=>reviewRelocations(true),
     'approved-day-proposal':applyApprovedDayProposal,
     'download-diagnostic':downloadScheduleDiagnostic,
     'use-partial':()=>{const rows=result.sessions;setSessions(rows,'Aplicó una propuesta parcial');},
