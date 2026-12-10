@@ -1556,8 +1556,63 @@ function reviewRelocations(expandedSearch=false) {
   if (final.errors.length) { notify('No encontré una combinación válida de reubicaciones.'); return; }
   const projected=sessions.reduce((sum,row)=>sum+row.slots.length,0);
   const planned=result.sessions.reduce((sum,row)=>sum+row.slots.length,0)+result.pendingModules;
-  result={...result,relocationAdvice:{changes,projected,planned,reviewed:Math.min(12,pending.length),total:pending.length,expandedSearch}};
+  result={...result,relocationAdvice:{changes,projected,planned,reviewed:Math.min(12,pending.length),total:pending.length,expandedSearch,
+    completeSessions:projected===planned ? final.valid : null}};
   render();
+}
+
+function openClosureConfirmation() {
+  const proposal=result?.relocationAdvice?.completeSessions;
+  if (worker||version!=='draft'||result?.revision!==db.version||!proposal) return;
+  const revision=db.version;
+  const current=createModel({...db,sessions:proposal});
+  const location=row=>JSON.stringify([row.load,row.teacher,row.room,row.day,row.start,row.end]);
+  const locked=new Set(db.sessions.filter(row=>row.locked).map(location));
+  const proposedLocations=new Set(proposal.map(location));
+  if ([...locked].some(key=>!proposedLocations.has(key))) {
+    notify('Un bloqueo actual impide usar esta simulación. Vuelve a validar y simular el horario.');
+    return;
+  }
+  const changes=new Map();
+  for (const row of proposal) for (const period of pendingAvailability(current,row)) {
+    const key=`${row.turn}|${row.day}|${period.id}`;
+    changes.set(JSON.stringify([row.teacher,key]),{
+      teacher:row.teacher,key,label:current.tasks[row.id].label,day:row.day,start:period.start,end:period.end
+    });
+  }
+  const confirmations=[...changes.values()].sort((a,b)=>a.label.localeCompare(b.label,'es')||a.day-b.day||a.start-b.start);
+  const fields=confirmations.map((item,index)=>`<label class="inline small-text">
+    <input type="checkbox" name="confirmed-window" value="${index}" required>
+    <span>${esc(item.label)} · ${DAYS[item.day]} ${clock(item.start)}–${clock(item.end)}</span></label>`).join('');
+  const moved=db.sessions.filter(row=>!proposedLocations.has(location(row))).length;
+  modal('Confirmar y aplicar propuesta',`<p class="hint">Se guardarán ${proposal.reduce((sum,row)=>sum+row.slots.length,0)} módulos como borrador. Cambiará la ubicación o distribución de ${moved} sesiones del borrador actual.</p>${confirmations.length ?
+    `<fieldset class="edit-rows"><legend>Tramos confirmados por los docentes (${confirmations.length})</legend>${fields}</fieldset>` :
+    '<p class="hint">La propuesta cabe en la disponibilidad registrada.</p>'}`,form=>{
+    if (worker||version!=='draft'||db.version!==revision||result?.relocationAdvice?.completeSessions!==proposal) {
+      throw new Error('El borrador cambió. Vuelve a simular el horario.');
+    }
+    const checked=new Set(form.getAll('confirmed-window'));
+    if (confirmations.some((_,index)=>!checked.has(String(index)))) {
+      throw new Error('Confirma todos los tramos con los docentes antes de aplicar la propuesta.');
+    }
+    const next=copy(db);
+    for (const {teacher,key} of confirmations) {
+      const record=next.teachers.find(row=>row.id===teacher);
+      record.availability??={};
+      record.availability[key]='yes';
+    }
+    next.sessions=proposal.map(row=>({...row,locked:locked.has(location(row))}));
+    const model=createModel(next);
+    const verified=review(model,next.sessions);
+    const report=scheduleReport(model,verified.valid,[...model.errors,...verified.errors]);
+    if (report.status!=='complete'||verified.valid.length!==next.sessions.length) {
+      throw new Error('La propuesta ya no es válida con las condiciones actuales. Vuelve a simular el horario.');
+    }
+    next.sessions=verified.valid;
+    db=next;
+    changed('Guardó la propuesta completa como borrador con disponibilidad confirmada');
+    notify('Horario completo guardado como borrador.');
+  },'Guardar borrador');
 }
 
 function relocationAdviceMarkup(advice) {
@@ -1612,9 +1667,11 @@ function scheduleResultMarkup(result) {
   const searchClosure=result.revision===db.version&&result.relocationAdvice&&!result.relocationAdvice.expandedSearch&&
     result.relocationAdvice.projected<result.relocationAdvice.planned ?
     btn('Buscar cierre del horario','search-schedule-closure',{class:'small',disabled:!!worker}) : '';
+  const confirmClosure=result.revision===db.version&&result.relocationAdvice?.completeSessions ?
+    btn('Confirmar y aplicar propuesta','confirm-schedule-closure',{class:'primary small',disabled:!!worker}) : '';
   const recovery=result.recoveryIssues?.length ? `<details><summary>Por qué se adaptó la propuesta guardada</summary><ul>${
     result.recoveryIssues.map(text=>`<li>${esc(text)}</li>`).join('')}</ul></details>` : '';
-  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}${recovery}${advice}${relocations}<div class="inline">${retry}${apply}${availability}${reviewMoves}${searchClosure}${diagnostic}</div></div>`;
+  return `<div class="notice"><strong>${statusText[result.status]}</strong>${errors}${details}${recovery}${advice}${relocations}<div class="inline">${retry}${apply}${availability}${reviewMoves}${searchClosure}${confirmClosure}${diagnostic}</div></div>`;
 }
 
 let technologyTeacher = '';
@@ -2595,6 +2652,7 @@ document.addEventListener('click',event=>{
     'review-pending-availability':reviewAvailabilityOptions,
     'review-relocations':()=>reviewRelocations(),
     'search-schedule-closure':()=>reviewRelocations(true),
+    'confirm-schedule-closure':openClosureConfirmation,
     'approved-day-proposal':applyApprovedDayProposal,
     'download-diagnostic':downloadScheduleDiagnostic,
     'use-partial':()=>{const rows=result.sessions;setSessions(rows,'Aplicó una propuesta parcial');},
