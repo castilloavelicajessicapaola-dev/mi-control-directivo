@@ -345,28 +345,41 @@ function solve(data, previous = [], options = {}) {
     choices.set(load.id,feasible);
     setPattern(load,feasible[0]);
     const saved=seedPlans.get(load.id);
-    if (options.seed && saved?.configured===loadBlocks(load).join()) plans.set(load.id,saved);
+    if (options.seed && saved?.configured===loadBlocks(load).join()) {
+      const pairs=saved.blocks.filter(size=>size===2).length, triples=saved.blocks.filter(size=>size===3).length;
+      if (feasible.some(pattern=>pattern.pairs===pairs&&pattern.triples===triples)) plans.set(load.id,saved);
+    }
   }
-  const variants=[...choices.values()].some(patterns=>patterns.length>1) ? 4 : 1;
+  const flexible=[...plans].some(([id,plan])=>!original.doubleTargets.get(id).required&&plan.blocks.includes(2));
+  const variants=flexible||[...choices.values()].some(patterns=>patterns.length>1) ? 4 : 1;
   const budget=Math.max(1,Math.floor((options.ms??2000)/variants));
-  let best, bestScore;
+  let best, bestScore, bestPlans;
   for (let attempt=0;attempt<variants;attempt++) {
     const model=createModel(data,plans);
     const candidate=solveBlocks(model,best?.sessions??seed,matchFixedSessions(model,fixed.valid),{...options,ms:budget,attempt});
-    const missing=requiredDoubleIssues(model,candidate.sessions);
-    if (missing.length) {
-      candidate.requiredIssues=missing;
-      candidate.pending=[...new Set([...missing,...candidate.pending])];
-      if (candidate.status==='complete') candidate.status='partial';
-    }
-    const counts=scheduleScore(model,candidate.sessions);
-    candidate.rank=counts;
+    const counts=candidate.rank??scheduleScore(model,candidate.sessions);
     const difference=bestScore && counts.findIndex((value,i)=>value!==bestScore[i]);
     if (!best || (difference>=0 && counts[difference]>bestScore[difference])) {
       best=candidate;
       bestScore=counts;
+      bestPlans=new Map(plans);
     }
     if (candidate.status==='complete' || attempt===variants-1) break;
+    const fallback=attempt===2 ? best : candidate;
+    if (attempt!==1&&fallback.pendingOptionalDoubles?.length) {
+      if (attempt===2) {
+        plans.clear();
+        for (const [id,plan] of bestPlans) plans.set(id,plan);
+      }
+      for (const {id,count} of fallback.pendingOptionalDoubles) {
+        const blocks=plans.get(id).blocks;
+        setPattern(original.loads[id],{
+          triples:blocks.filter(size=>size===3).length,
+          pairs:blocks.filter(size=>size===2).length-count
+        });
+      }
+      continue;
+    }
     const pending=new Set(candidate.pendingLoads);
     for (const [id,patterns] of choices) {
       if (patterns.length<2 || attempt===0&&!pending.has(id)) continue;
@@ -576,6 +589,47 @@ function solveBlocks(model, previous, fixedSessions, options) {
     while (placed.length) pop();
     rows.forEach(push);
   }
+  function fitChain(waiting, protectedIds, moves, limit) {
+    if (!waiting.length) return true;
+    if (--limit.steps<0||Date.now()>=limit.end) return false;
+    const [task,...rest]=waiting;
+    const ranked=[];
+    for (const slot of domains.get(task.id)) {
+      const related=nearby(slot);
+      if (!conflict(model,slot,related)) {
+        ranked.push({slot,blockers:[]});
+        continue;
+      }
+      if (!moves) continue;
+      const blockers=related.filter(row=>conflict(model,slot,[row]));
+      if (blockers.length && blockers.length<=Math.min(moves,2)&&
+          blockers.every(row=>!row.locked&&!protectedIds.has(row.id)&&domains.has(row.id))) {
+        ranked.push({slot,blockers});
+      } else if (!blockers.length) {
+        for (const row of related) {
+          if (row.locked||protectedIds.has(row.id)||!domains.has(row.id)||row.teacher!==slot.teacher||row.group!==slot.group) continue;
+          if (!conflict(model,slot,related.filter(other=>other!==row))) ranked.push({slot,blockers:[row]});
+        }
+      }
+    }
+    ranked.sort((a,b)=>a.blockers.length-b.blockers.length||sortCandidates(a.slot,b.slot,limit.variant));
+    const startingPoint=limit.variant%Math.min(5,ranked.length||1);
+    const candidates=[...ranked.slice(startingPoint),...ranked.slice(0,startingPoint)].slice(0,7);
+    for (const {slot,blockers} of candidates) {
+      if (limit.steps<0||Date.now()>=limit.end) break;
+      blockers.forEach(remove);
+      if (possible(slot)) {
+        push(slot);
+        protectedIds.add(slot.id);
+        const displaced=blockers.map(row=>model.tasks[row.id]).sort((a,b)=>a.domain.length-b.domain.length);
+        if (fitChain([...displaced,...rest],protectedIds,moves-blockers.length,limit)) return true;
+        protectedIds.delete(slot.id);
+        remove(slot);
+      }
+      blockers.forEach(push);
+    }
+    return false;
+  }
   function refine() {
     let round=0;
     while (Date.now()<deadline && best.length<tasks.length) {
@@ -585,6 +639,12 @@ function solveBlocks(model, previous, fixedSessions, options) {
         .sort((a,b)=>comparePriority(a,b)||a.domain.length-b.domain.length);
       if (!missing.length) break;
       const target=missing[round%missing.length];
+      const variant=Math.floor(round/missing.length)+options.attempt;
+      if (fitChain([target],new Set(),5,{variant,steps:85,end:Math.min(deadline,Date.now()+38)})) {
+        remember();
+        round=0;
+        continue;
+      }
       const slotChoices=domains.get(target.id).map(slot=>{
         const related=nearby(slot);
         const blockers=related.filter(row=>conflict(model,slot,[row]));
@@ -649,14 +709,32 @@ function solveBlocks(model, previous, fixedSessions, options) {
     while (placed.length>fixed.valid.length) pop();
     search(ordered);
   }
-  const full=best.length===tasks.length && !model.errors.length;
-  const scheduledIds=new Set(best.map(row=>row.id));
-  const unplaced=tasks.filter(task=>!scheduledIds.has(task.id));
-  const details=describePending(model,unplaced,best);
-  const pending = [...model.invalidLoads, ...unplaced.filter(task=>!task.requiredDouble).map(task => `${task.label} (${task.size} ${task.size === 1 ? 'módulo' : 'módulos'})`)];
-  return { status: full ? 'complete' : timedOut||Date.now()>=deadline ? 'timeout' : best.length ? 'partial' : 'inviable', sessions: best,pending,details,
-    pendingModules:unplaced.reduce((sum,task)=>sum+task.size,0),pendingSessions:unplaced.length,
-    pendingLoads:[...new Set(unplaced.map(task=>task.load))], errors:model.errors };
+  const report=scheduleReport(model,best);
+  if (report.status!=='complete') {
+    if (timedOut||Date.now()>=deadline) report.status='timeout';
+    else if (!best.length) report.status='inviable';
+  }
+  return report;
+}
+
+function scheduleReport(model,sessions,errors=model.errors) {
+  const scheduled=new Set(sessions.map(row=>row.id));
+  const unplaced=Object.values(model.tasks).filter(task=>!scheduled.has(task.id));
+  const optionalDoubles=new Map();
+  for (const task of unplaced) {
+    if (task.size===2&&!task.requiredDouble) optionalDoubles.set(task.load,(optionalDoubles.get(task.load)??0)+1);
+  }
+  const requiredIssues=requiredDoubleIssues(model,sessions);
+  const invalidLoads=model.invalidLoads;
+  const pending=[...invalidLoads,...requiredIssues,...unplaced.filter(task=>!task.requiredDouble)
+    .map(task=>`${task.label} (${task.size} ${task.size===1?'módulo':'módulos'})`)];
+  const total=Object.values(model.loads).reduce((sum,load)=>sum+(Number.isInteger(load.count)&&load.count>0 ? load.count : 0),0);
+  const assigned=sessions.reduce((sum,row)=>sum+row.slots.length,0);
+  const rank=[...scheduleScore(model,sessions),-[...optionalDoubles.values()].reduce((sum,count)=>sum+count,0)];
+  return {status:errors.length||unplaced.length||pending.length?'partial':'complete',sessions,errors,pending,requiredIssues,invalidLoads,rank,
+    details:describePending(model,unplaced,sessions),pendingModules:Math.max(0,total-assigned),pendingSessions:unplaced.length,
+    pendingOptionalDoubles:[...optionalDoubles].map(([id,count])=>({id,count})),
+    pendingLoads:[...new Set(unplaced.map(task=>task.load))]};
 }
 
 function describePending(model,tasks,sessions) {
@@ -1035,7 +1113,8 @@ function generate(continueSearch=false) {
   if (worker) { stopWorker(); render(); notify('Generación cancelada.'); return; }
   if (!db.loads.length) { notify('Registra la carga horaria antes de generar.'); return; }
   const revision = db.version;
-  const seed=result?.revision===revision&&result.rank&&result.status!=='complete' ? result : null;
+  const previousResult=result?.resume??result;
+  const seed=previousResult?.revision===revision&&previousResult.rank&&previousResult.status!=='complete' ? previousResult : null;
   const active = new Worker(portableWorker);
   worker = active;
   render();
@@ -1046,6 +1125,7 @@ function generate(continueSearch=false) {
     if (seed && data.status!=='complete') {
       const changed=data.rank?.findIndex((value,i)=>value!==seed.rank[i])??-1;
       if (changed===-1 || data.rank[changed]<seed.rank[changed]) {
+        result=seed;
         render();
         notify('La búsqueda terminó. Sigue disponible la mejor propuesta anterior.');
         return;
@@ -1104,17 +1184,19 @@ function downloadScheduleDiagnostic() {
 }
 
 function scheduleResultMarkup(result) {
-  const extras=result.details ? [...(result.requiredIssues??[])] : result.pending;
+  const extras=result.details ? [...(result.requiredIssues??[]),...(result.invalidLoads??[]).map(label=>`${label}: revisa la configuración de la asignación.`)] : result.pending;
   const groups=(result.details??[]).map(entry=>{
     const counts=[entry.triple ? `${entry.triple} ${entry.triple===1?'triple':'triples'}` : '',
       entry.double ? `${entry.double} ${entry.double===1?'doble':'dobles'}` : '',
       entry.single ? `${entry.single} ${entry.single===1?'sencillo':'sencillos'}` : ''].filter(Boolean).join(' y ');
     return `<li><strong>${esc(entry.label)}</strong> · ${counts}<br><small>${entry.reasons.map(esc).join(' ')}</small></li>`;
   });
-  const summary=result.pendingSessions ? `${result.pendingModules} módulos pendientes en ${result.pendingSessions} sesiones` : 'Asignaciones pendientes';
+  const modules=result.pendingModules ? `${result.pendingModules} ${result.pendingModules===1?'módulo pendiente':'módulos pendientes'}` : '';
+  const sessions=result.pendingSessions ? ` en ${result.pendingSessions} ${result.pendingSessions===1?'sesión':'sesiones'}` : '';
+  const summary=modules ? modules+(result.invalidLoads?.length ? '' : sessions) : 'Asignaciones pendientes';
   const details=groups.length||extras.length ? `<details open><summary>${summary}</summary><ul>${extras.map(text=>`<li>${esc(text)}</li>`).join('')}${groups.join('')}</ul></details>` : '';
   const errors=result.errors.length ? `<ul>${result.errors.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>` : '';
-  const apply=result.status!=='complete'&&result.sessions.length&&!result.errors.some(error=>error.includes('admite')) ?
+  const apply=!result.validation&&result.status!=='complete'&&result.sessions.length&&!result.errors.some(error=>error.includes('admite')) ?
     btn('Usar propuesta parcial','use-partial',{class:'small',disabled:!!worker}) : '';
   const retry=result.rank&&result.status!=='complete'&&result.sessions.length ?
     btn('Seguir buscando','continue-generation',{class:'small',disabled:!!worker}) : '';
@@ -1211,8 +1293,9 @@ function renderSchedule() {
   const filtered = schoolSessions.filter(row => row.turn === turn && (technologyView ? Boolean(technologyRoom&&row.room===technologyRoom.id) : view === 'school' || (view === 'space' ? row.room : row[view]) === item));
   const caption = technologyView ? technologyRoom?.name ?? 'Aula de Tecnología' : view === 'school' ? 'Horario general' : (list.find(row => row.id === item)?.name ?? 'Sin registros');
   const metric = (sym, value, label) => `<div class="metric"><span class="metric-icon">${icon(sym)}</span><div><strong>${value}</strong><span>${label}</span></div></div>`;
-  const total = schoolTasks.reduce((sum, task) => sum + task.size, 0);
-  const assigned = schoolSessions.reduce((sum, task) => sum + task.slots.length, 0);
+  const groupsInSchool=new Set(schoolGroups(source).map(group=>group.id));
+  const total=source.loads.reduce((sum,load)=>sum+(groupsInSchool.has(load.group)&&Number.isInteger(load.count)&&load.count>0 ? load.count : 0),0);
+  const assigned=(draft ? reviewed.valid.filter(row=>row.school===school) : schoolSessions).reduce((sum,row)=>sum+row.slots.length,0);
   const actions = (draft && selected ? btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!!worker}) : '') + btn('Imprimir / PDF','print',{icon:'print',disabled:!currentTurn || !filtered.length || !!move}) + (draft ? btn(worker ? 'Cancelar generación' : 'Generar horario','generate',{icon:'play',class:'primary',disabled:!db.loads.length}) : btn('Duplicar como borrador','duplicate',{class:'primary'}));
   const heading = labeled('Horarios escolares', 'Genera, revisa y ajusta la semana de cada grupo y docente.', actions);
   if (!selected) return heading + panel('Configura tu primer plantel', `<div class="panel-body"><p class="hint">Agrega una escuela y su turno para empezar a registrar grupos y docentes.</p></div>`, btn('Agregar escuela','edit-schools',{class:'primary'}));
@@ -1906,12 +1989,14 @@ function availability(id, choose) {
 }
 
 function validateDraft() {
-  const m = model(), reviewResult = review(m,db.sessions);
-  const pending = [...requiredDoubleIssues(m,reviewResult.valid),...Object.values(m.tasks)
-    .filter(task=>!task.requiredDouble&&!reviewResult.valid.some(row=>row.id===task.id)).map(task=>task.label)];
-  const errors = [...m.errors,...reviewResult.errors];
-  result = {status:errors.length||pending.length?'partial':'complete',pending,errors,sessions:[]};
-  if (!errors.length && !pending.length) notify('Horario validado. Todas las asignaciones registradas están programadas.');
+  const m=model(), checked=review(m,db.sessions);
+  const report=scheduleReport(m,checked.valid,[...m.errors,...checked.errors]);
+  const rank=report.rank;
+  const previous=result?.resume??result;
+  const difference=previous?.revision===db.version&&previous.rank ? rank.findIndex((value,i)=>value!==previous.rank[i]) : -1;
+  const resume=difference>=0&&previous.rank[difference]>rank[difference] ? previous : undefined;
+  result={...report,rank,revision:db.version,validation:true,resume};
+  if (report.status==='complete') notify('Horario validado. Todas las asignaciones registradas están programadas.');
   render();
 }
 
