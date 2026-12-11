@@ -1270,6 +1270,230 @@ function scheduleSource() {
   return version === 'draft' ? { data:db, sessions:db.sessions, label:'Borrador' } : db.versions.find(row => row.id === version) ?? { data:db, sessions:db.sessions, label:'Borrador' };
 }
 
+const scheduleReportTypes=[
+  ['general','General por turno'],['group','Por grupo'],['teacher','Por docente'],
+  ['grade','Por grado'],['groups','Todos los grupos'],['teachers','Todos los docentes'],['room','Por aula o taller']
+].map(([id,name])=>({id,name}));
+
+function scheduleGrade(group) {
+  return groupKey(group.name).match(/^[1-6](?=\s|$)/)?.[0]??'';
+}
+
+function pdfReportTargets(snap,scope,kind,turnId) {
+  const allowed=new Set(schoolTurns(snap.data,scope).filter(turn=>!turnId||turn.id===turnId).map(turn=>turn.id));
+  const groups=sortGroups(snap.data.groups.filter(group=>allowed.has(group.turn)));
+  const sessions=snap.sessions.filter(row=>row.school===scope&&allowed.has(row.turn));
+  if (kind==='group') return groups.map(group=>({...group,name:`${group.name} · ${get('turns',group.turn,snap.data).name}`}));
+  if (kind==='grade') return [...new Set(groups.map(scheduleGrade).filter(Boolean))].sort().map(id=>({id,name:`${id}.º grado`}));
+  if (kind==='teacher'||kind==='room') {
+    const key=kind==='teacher'?'teachers':'rooms';
+    return snap.data[key].filter(item=>sessions.some(row=>row[kind]===item.id)).sort((a,b)=>groupOrder.compare(a.name,b.name));
+  }
+  return [];
+}
+
+function updatePdfReportTargets(preferred='') {
+  const kind=$('[name=report-kind]').value;
+  const target=$('[name=report-target]');
+  const specific=['group','grade','teacher','room'].includes(kind);
+  target.closest('label').hidden=!specific;
+  target.required=specific;
+  target.disabled=!specific;
+  const matches=pdfReportTargets(scheduleSource(),school,kind,$('[name=report-turn]').value);
+  target.innerHTML=matches.length ? options(matches,preferred) : '<option value="">Sin opciones para este turno</option>';
+}
+
+function openSchedulePdfExport() {
+  const snap=scheduleSource(), scope=school;
+  const campus=get('schools',scope,snap.data);
+  const turns=schoolTurns(snap.data,scope);
+  if (!campus||!turns.length) return;
+  const defaultKind=({group:'group',teacher:'teacher',space:'room',technologyRoom:'room'})[view]??'general';
+  modal('Descargar horarios en PDF',`<p class="hint">${esc(campus.name)} · ${esc(snap.label)}</p>`+fields(
+    `<label>Formato<select name="report-kind">${options(scheduleReportTypes,defaultKind)}</select></label>
+     <label>Turno<select name="report-turn">${options([{id:'',name:'Todos los turnos'},...turns],turn)}</select></label>
+     <label>Selecciona el horario<select name="report-target"></select></label>`)+
+    '<p class="hint">El formato general coloca a los docentes en filas y los días y módulos en columnas. Los formatos individuales muestran una semana por grupo, docente o espacio. El grado reúne sus grupos en un PDF.</p>',form=>{
+    const kind=form.get('report-kind'), turnId=form.get('report-turn'), target=form.get('report-target');
+    const pdf=buildSchedulePdf(snap,scope,kind,turnId,target);
+    const url=URL.createObjectURL(new Blob([pdf.bytes],{type:'application/pdf'}));
+    const link=document.createElement('a');
+    link.href=url;
+    link.download=pdf.filename;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },'Descargar PDF');
+  updatePdfReportTargets(view==='technologyRoom' ? technologySpace(snap.data,scope)?.id : item);
+}
+
+function pdfLatinText(value) {
+  return String(value??'').normalize('NFC').replace(/[–—]/g,'-').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[^\x20-\x7e\xa0-\xff]/g,'?');
+}
+
+function timetablePdfPage(width,height) {
+  const commands=[];
+  const rgb=color=>[1,3,5].map(i=>(parseInt(color.slice(i,i+2),16)/255).toFixed(3)).join(' ');
+  const number=value=>Number(value.toFixed(2));
+  const widthOf=(value,size,bold=false)=>[...value.normalize('NFD').replace(/\p{M}/gu,'')].reduce((sum,char)=>
+    sum+(/[ ilI1.,:!'|]/.test(char) ? .28 : /[MW@%mw]/.test(char) ? .86 : /[A-Z]/.test(char) ? .71 : .56),0)*size*(bold?1.07:1);
+  return {width,height,commands,
+    box(x,y,w,h,fill,stroke='#c1cbd3') {
+      commands.push(`${rgb(fill)} rg ${rgb(stroke)} RG 0.35 w ${number(x)} ${number(height-y-h)} ${number(w)} ${number(h)} re B`);
+    },
+    text(value,x,y,w,size,{bold=false,center=false,color='#183044'}={}) {
+      let line=pdfLatinText(value);
+      if (widthOf(line,size,bold)>w) {
+        while (line.length&&widthOf(line+'...',size,bold)>w) line=line.slice(0,-1);
+        line=line ? line+'...' : '';
+      }
+      const offset=center ? Math.max(0,(w-widthOf(line,size,bold))/2) : 0;
+      const hex=[...line].map(char=>char.charCodeAt(0).toString(16).padStart(2,'0')).join('');
+      commands.push(`BT /${bold?'B':'R'} ${size} Tf ${rgb(color)} rg 1 0 0 1 ${number(x+offset)} ${number(height-y)} Tm <${hex}> Tj ET`);
+    }
+  };
+}
+
+function writeTimetablePdf(pages) {
+  const objects=[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${pages.map((_,i)=>`${5+i*2} 0 R`).join(' ')}] /Count ${pages.length} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'
+  ];
+  for (const [i,page] of pages.entries()) {
+    const stream=page.commands.join('\n')+'\n';
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.width} ${page.height}] /Resources << /Font << /R 3 0 R /B 4 0 R >> >> /Contents ${6+i*2} 0 R >>`);
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);
+  }
+  let file='%PDF-1.4\n';
+  const offsets=objects.map((entry,index)=>{
+    const offset=file.length;
+    file+=`${index+1} 0 obj\n${entry}\nendobj\n`;
+    return offset;
+  });
+  const xref=file.length;
+  file+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n${offsets.map(offset=>`${String(offset).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new TextEncoder().encode(file);
+}
+
+function timetableHeader(page,campus,turn,snap,title) {
+  page.text(campus.name,28,38,page.width-56,19,{bold:true});
+  page.text(title,28,59,page.width-56,13,{bold:true});
+  const caption=[`Ciclo ${campus.cycle}`,turn.name,snap.label,snap.date&&`Vigente desde ${snap.date}`].filter(Boolean).join(' · ');
+  page.text(caption,28,77,page.width-56,9);
+}
+
+function timetableCell(page,x,y,w,h,text,{fill='#ffffff',bold=false,center=false,size=8,color='#183044'}={}) {
+  page.box(x,y,w,h,fill);
+  if (text) page.text(text,x+3,y+(h+size)*.5,w-6,size,{bold,center,color});
+}
+
+function scheduleCellIndex(rows,axis) {
+  const cells=new Map();
+  for (const row of rows) for (const slot of row.slots) {
+    const key=`${axis(row)}|${row.day}|${slot}`;
+    if (!cells.has(key)) cells.set(key,[]);
+    cells.get(key).push(row);
+  }
+  return cells;
+}
+
+function buildSchedulePdf(snap,scope,kind,turnId,target) {
+  const source=snap.data, campus=get('schools',scope,source);
+  const selectedTurns=schoolTurns(source,scope).filter(turn=>!turnId||turn.id===turnId);
+  if (!campus||!scheduleReportTypes.some(report=>report.id===kind)) throw new Error('Selecciona un formato de horario válido.');
+  const targetGroups=sortGroups(source.groups.filter(group=>selectedTurns.some(turn=>turn.id===group.turn)));
+  const name=(key,id)=>get(key,id,source)?.name??'';
+  const pages=[];
+  const pale='#e5eff4', stripe='#f5f8fa', breakFill='#eef0f1', dark='#244b5b';
+  const chunks=(rows,count)=>Array.from({length:Math.ceil(rows.length/count)},(_,i)=>rows.slice(i*count,(i+1)*count));
+  for (const turn of selectedTurns) {
+    const sessions=snap.sessions.filter(row=>row.school===scope&&row.turn===turn.id);
+    if (!sessions.length||!turn.days.length||!turn.rows.length) continue;
+    if (kind==='general') {
+      const roster=source.teachers.filter(teacher=>sessions.some(row=>row.teacher===teacher.id)).sort((a,b)=>groupOrder.compare(a.name,b.name));
+      const sessionsByCell=scheduleCellIndex(sessions,row=>row.teacher);
+      const daysPerPage=Math.max(1,Math.floor(965/(turn.rows.length*21)));
+      for (const days of chunks(turn.days,daysPerPage)) for (const staff of chunks(roster,41)) {
+        const page=timetablePdfPage(1191,842);
+        timetableHeader(page,campus,turn,snap,'Horario general por docente');
+        const left=28, top=93, labelWidth=170, moduleWidth=(page.width-56-labelWidth)/(days.length*turn.rows.length);
+        timetableCell(page,left,top,labelWidth,45,'Docente',{fill:dark,bold:true,color:'#ffffff',size:10});
+        for (const [dayIndex,day] of days.entries()) {
+          const dayX=left+labelWidth+dayIndex*turn.rows.length*moduleWidth;
+          timetableCell(page,dayX,top,turn.rows.length*moduleWidth,23,DAYS[day],{fill:dayIndex%2?'#2f5c6b':dark,bold:true,center:true,color:'#ffffff',size:9});
+          for (const [i,slot] of turn.rows.entries()) {
+            const label=slot.break ? 'R' : String(turn.rows.slice(0,i+1).filter(row=>!row.break).length);
+            const x=dayX+i*moduleWidth;
+            page.box(x,top+23,moduleWidth,22,slot.break?breakFill:pale);
+            page.text(label,x+1,top+33,moduleWidth-2,7,{bold:true,center:true});
+            page.text(slot.start,x+1,top+41,moduleWidth-2,6,{center:true});
+          }
+        }
+        for (const [i,teacher] of staff.entries()) {
+          const y=top+45+i*16, fill=i%2?stripe:'#ffffff';
+          timetableCell(page,left,y,labelWidth,16,teacher.name,{fill,bold:true,size:8});
+          for (const [dayIndex,day] of days.entries()) for (const [j,slot] of turn.rows.entries()) {
+            const cell=sessionsByCell.get(`${teacher.id}|${day}|${slot.id}`)??[];
+            const groups=[...new Set(cell.map(row=>{
+              const group=name('groups',row.group);
+              const code=groupKey(group).match(/^([1-6]) ([a-z])$/u);
+              return code ? `${code[1]}${code[2].toUpperCase()}` : group;
+            }))].join(' / ');
+            timetableCell(page,left+labelWidth+(dayIndex*turn.rows.length+j)*moduleWidth,y,moduleWidth,16,groups,
+              {fill:slot.break?breakFill:fill,size:7,center:true,bold:Boolean(groups)});
+          }
+        }
+        page.text('R = receso · La hora bajo cada número marca el inicio del módulo.',28,816,page.width-140,8);
+        pages.push(page);
+      }
+      continue;
+    }
+    const teacherKind=kind==='teacher'||kind==='teachers', roomKind=kind==='room';
+    const key=teacherKind?'teachers':roomKind?'rooms':'groups', axis=teacherKind?'teacher':roomKind?'room':'group';
+    const entities=axis==='group' ? targetGroups.filter(group=>group.turn===turn.id&&
+      (kind==='groups'||kind==='group'&&group.id===target||kind==='grade'&&scheduleGrade(group)===target)) :
+      source[key].filter(row=>(kind==='teachers'||row.id===target)&&sessions.some(session=>session[axis]===row.id))
+        .sort((a,b)=>groupOrder.compare(a.name,b.name));
+    for (const entity of entities) {
+      const cells=scheduleCellIndex(sessions.filter(row=>row[axis]===entity.id),()=>entity.id);
+      for (const periods of chunks(turn.rows,10)) {
+        const page=timetablePdfPage(842,595);
+        const title=axis==='group' ? `${kind==='grade'?`${target}.º grado · `:''}Grupo ${entity.name}` : `Horario de ${entity.name}`;
+        timetableHeader(page,campus,turn,snap,title);
+        const left=28, top=93,labelWidth=106,height=43,width=(page.width-56-labelWidth)/turn.days.length;
+        timetableCell(page,left,top,labelWidth,25,'Módulo / hora',{fill:dark,bold:true,color:'#ffffff'});
+        turn.days.forEach((day,i)=>timetableCell(page,left+labelWidth+i*width,top,width,25,DAYS[day],
+          {fill:dark,bold:true,center:true,color:'#ffffff',size:9}));
+        for (const [i,slot] of periods.entries()) {
+          const y=top+25+i*height, fill=slot.break?breakFill:i%2?stripe:'#ffffff';
+          const ordinal=turn.rows.slice(0,turn.rows.indexOf(slot)+1).filter(row=>!row.break).length;
+          page.box(left,y,labelWidth,height,fill);
+          page.text(slot.break?'Receso':`Módulo ${ordinal}`,left+6,y+15,labelWidth-12,9,{bold:true});
+          page.text(`${slot.start}–${slot.end}`,left+6,y+30,labelWidth-12,8);
+          for (const [j,day] of turn.days.entries()) {
+            const x=left+labelWidth+j*width;
+            const cell=cells.get(`${entity.id}|${day}|${slot.id}`)??[];
+            page.box(x,y,width,height,fill);
+            if (slot.break||!cell.length) continue;
+            page.text(cell.map(row=>name('subjects',row.subject)).join(' / '),x+5,y+13,width-10,9,{bold:true});
+            page.text(cell.map(row=>axis==='group'?name('teachers',row.teacher):
+              axis==='room'?`${name('groups',row.group)} · ${name('teachers',row.teacher)}`:name('groups',row.group)).join(' / '),x+5,y+25,width-10,8);
+            if (axis!=='room') page.text([...new Set(cell.map(row=>name('rooms',row.room)).filter(Boolean))].join(' / '),x+5,y+36,width-10,7);
+          }
+        }
+        pages.push(page);
+      }
+    }
+  }
+  if (!pages.length) throw new Error('No hay horarios para descargar en esta selección.');
+  pages.forEach((page,index)=>page.text(`Página ${index+1} de ${pages.length}`,page.width-122,page.height-18,94,8,{center:true}));
+  const label=pdfReportTargets(snap,scope,kind,turnId).find(row=>row.id===target)?.name??'';
+  const filename=['Horario',campus.name,kind,label,turnId?name('turns',turnId):''].filter(Boolean).join('_')
+    .normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,130)+'.pdf';
+  return {filename,bytes:writeTimetablePdf(pages)};
+}
+
 const approvedDayProposal = {"school":"norte","exceptions":[["mxfp2n9frrtznpe","mxfp2n9fyj9q1cd","mxfntcm4edzeba5","mxfp2n9fnvzz5yh"],["mxfp2n9hki5xbmp","mxfp2n9hmilqbuk","mxfnu0wuufq79ap","mxfp2n9fnvzz5yh"],["mxfp2n9j4w2hpvg","mxfp2n9jvyrqsnq","mxfnxb01u74jbwf","mxfp2n9ao2v02p5"],["mxfp2n9mmwredje","mxfp2n9mtimv5d5","g2","mxfp2n9ao2v02p5"],["mxfp2n9ns579sed","mxfp2n9nm4gcogc","g1","mxfp2n9ao2v02p5"]],"modules":395,"plans":[["mxfp2n9msljoha6","2,2,1",[2,2,1]],["mxfp2n9cltimerc","1,1",[1,1]],["mxfp2n9asbwl1mp","1",[1]],["mxfp2n9adj2hhf7","1",[1]],["mxfp2n9mpxfm66b","2,2",[2,2]],["mxfp2n9gaiszv9z","2,2,2",[2,2,2]],["mxfp2n9d3wysufv","2,2",[2,1,1]],["mxfp2n9d17mkrtr","2,2",[2,2]],["mxfp2n9kw6z9nx8","1,1",[1,1]],["mxfp2n9kv217idy","1,1",[1,1]],["mxfp2n9o6nxk9vu","2,2,1",[2,2,1]],["mxfp2n9d8ozre20","1,1",[1,1]],["mxfp2n9tgd07gcy","2,1",[2,1]],["mxfp2n9so10l3gt","1",[1]],["mxfp2n9onoayxbn","1,1",[1,1]],["mxfp2n9o5tpm3hj","1,1",[1,1]],["mxfp2n9krfw3ezw","1,1",[1,1]],["mxfp2n9k766i2i7","1,1",[1,1]],["mxfp2n9f9u3dz07","2,2",[2,2]],["mxfp2n9mrd7ao2x","1",[1]],["mxfp2n9m82it0q9","1",[1]],["mxfp2n9hoq1b7yb","1",[1]],["mxfp2n9hnjogxz4","1",[1]],["mxfp2n9hd2i0w27","1",[1]],["mxfp2n9h3qpbr0k","1",[1]],["mxfp2n9h19s3uwy","1,1",[1,1]],["mxfp2n9m9u9f5oc","1",[1]],["mxfp2n9m45b76g2","1,1",[1,1]],["mxfp2n9twu52txx","2,1",[3]],["mxfp2n9ppizybw6","2,1",[2,1]],["mxfp2n9p8ah5tbo","2,1",[2,1]],["mxfp2n9ibevb4sa","2,2",[2,2]],["mxfp2n9i17fgxc7","2,2",[2,2]],["mxfp2n9rt18e54t","2,1",[2,1]],["mxfp2n9rmuavg84","2,1",[2,1]],["mxfp2n9tggpd80n","2,1",[2,1]],["mxfp2n9epm3fgu9","2,2,2",[2,2,1,1]],["mxfp2n9e8metj9r","2,2,2",[2,2,2]],["mxfp2n9aue1omtn","2,2,1",[2,2,1]],["mxfp2n9dvlqfucp","1",[1]],["mxfp2n9d2cm877j","1",[1]],["mxfp2n9bkml75tv","2,2,1",[2,2,1]],["mxfp2n9a7s6rx8s","2,2,1",[2,2,1]],["mxfp2n9s13utuya","2,2,1",[2,2,1]],["mxfp2n9frrtznpe","2,2",[2,1,1]],["mxfp2n9f5yjozkf","1",[1]],["mxfp2n9thi5v8eo","2,2,1",[2,2,1]],["mxfp2n9sn04ti29","2,2,1",[2,2,1]],["mxfp2n9sj2keu0m","2,2,1",[2,2,1]],["mxfp2n9j97s655f","2,2,1",[2,2,1]],["mxfp2n9j4w2hpvg","2,2,1",[2,2,1]],["mxfp2n9j3gbhie6","2,2,1",[2,2,1]],["mxfp2n9uxp02so7","2,2,2",[2,1,1,1,1]],["mxfp2n9ulx8byp6","2,2,2",[2,2,2]],["mxfp2n9udku3nbw","2,2,2",[2,2,2]],["mxfp2n9pulk6tmr","2,1",[1,1,1]],["mxfp2n9igua0ur1","2,2",[1,1,1,1]],["mxfp2n9rsa2jsjz","2,1",[2,1]],["mxfp2n9rll82v4z","2,1",[2,1]],["mxfp2n9qon8jaf3","1,1",[1,1]],["mxfp2n9qk536q45","1,1",[1,1]],["mxfp2n9qhdj80tv","1,1",[1,1]],["mxfp2n9qcl7kt22","1,1",[1,1]],["mxfp2n9qamu8jex","1,1",[1,1]],["mxfp2n9qn95ptp6","1,1",[1,1]],["mxfp2n9qe3xt9oo","1,1",[1,1]],["mxfp2n9nra0tley","2,2,1",[2,2,1]],["mxfp2n9gwkr7p7d","2,1",[2,1]],["mxfp2n9gie55ff2","2,1",[2,1]],["mxfp2n9ghp7jmde","2,1",[2,1]],["mxfp2n9g6e2msv4","2,1",[2,1]],["mxfp2n9fy1lvd20","1",[1]],["mxfp2n9ahd1iva1","1",[1]],["mxfp2n9gn1gyuyk","2,1",[2,1]],["mxfp2n9fzlnrftm","1,1",[1,1]],["mxfp2n9oshur068","2,2",[2,2]],["mxfp2n9oskhn2ui","2,2",[2,2]],["mxfp2n9o36nkq23","2,2",[2,2]],["mxfp2n9tc32nb86","1",[1]],["mxfp2n9ns579sed","2,2,1",[2,1,1,1]],["mxfp2n9n9ewetum","2,2,1",[2,2,1]],["mxfp2n9gvx02ctw","1",[1]],["mxfp2n9gm0ycj95","1",[1]],["mxfp2n9hcbxhir2","1",[1]],["mxfp2n9ot9whzuy","1,1",[1,1]],["mxfp2n9op91ojtd","1,1",[1,1]],["mxfp2n9oab1no20","1,1",[1,1]],["mxfp2n9o062my9d","1,1",[1,1]],["mxfp2n9pnr4drcg","1",[1]],["mxfp2n9vo47momy","2,1",[2,1]],["mxfp2n9vj6i086g","2,1",[2,1]],["mxfp2n9vfhjftz6","2,1",[2,1]],["mxfp2n9vesx01gc","2,1",[2,1]],["mxfp2n9uz6zy6xa","2,2",[2,2]],["mxfp2n9l5u7yiyh","2,1",[2,1]],["mxfp2n9ubesyngt","1",[1]],["mxfp2n9lwqs3wc1","2,1",[1,1,1]],["mxfp2n9lw2s4uia","2,1",[1,1,1]],["mxfp2n9lu9hhncg","2,1",[1,1,1]],["mxfp2n9li0q1hqt","2,1",[1,1,1]],["mxfp2n9ld1rfu43","2,1",[1,1,1]],["mxfp2n9laam2esa","2,1",[1,1,1]],["mxfp2n9l2adbiu6","2,1",[1,1,1]],["mxfp2n9kn9np5bn","2,1",[1,1,1]],["mxfp2n9ljrugvr9","2,1",[1,1,1]],["mxfp2n9k7bx8aff","2,1",[1,1,1]],["mxfp2n9k6x4537g","1,1",[1,1]],["mxfp2n9a8kw6bc7","2,2",[2,2]],["mxfp2n9hghucy1i","2,2",[2,1,1]],["mxfp2n9ob6wmq51","1,1",[1,1]],["mxfp2n9a1jq4s4x","2,2,1",[2,2,1]],["mxfp2n9tnp9kyz2","2,1",[3]],["mxfp2n9mmwredje","2,2,1",[2,1,1,1]],["mxfp2n9stpnt9ks","2,2,1",[2,2,1]],["mxfp2n9p3dpwie9","2,1",[1,1,1]],["mxfp2n9m9s2bi1d","2,2,1",[2,2,1]],["mxfp2n9f9t9v0jp","1",[1]],["mxfp2n9egn4snk0","2,2,1",[2,2,1]],["mxfp2n9es5ryuyg","2,2,1",[1,1,1,1,1]],["mxfp2n9e5giifcx","2,2,1",[2,2,1]],["mxfp2n9dc27gvqo","2,2",[2,2]],["mxfp2n9hki5xbmp","2,2",[2,1,1]],["mxfp2n9d54v71bj","1",[1]],["mxfp2n9dtyon0yy","1,1",[1,1]],["mxfp2n9a4y49tsc","1,1",[1,1]],["mxfp2n9mopfdqui","1",[1]],["mxfp2n9sm09tyh3","2,1",[2,1]],["mxfp2n9bwqrm853","2,1",[2,1]],["mxfp2n9b4clyjp0","2,1",[2,1]],["mxfp2n9b2nvfxel","2,1",[2,1]],["mxfp2n9c1u0ie3v","2,2,1",[2,2,1]],["mxfp2n9afxnkonk","1,1",[1,1]],["mxfp2n9chm6kdxd","2,2,1",[2,2,1]],["mxfp2n9a47juzez","1,1",[1,1]]],"rows":[["mxfp2n9msljoha6:1",2,0,420,520],["mxfp2n9msljoha6:0",0,0,420,520],["mxfp2n9cltimerc:1",3,4,600,650],["mxfp2n9cltimerc:0",3,2,520,570],["mxfp2n9asbwl1mp:0",4,6,700,750],["mxfp2n9adj2hhf7:0",4,7,750,800],["mxfp2n9mpxfm66b:1",2,5,650,750],["mxfp2n9mpxfm66b:0",1,5,650,750],["mxfp2n9gaiszv9z:2",4,0,420,520],["mxfp2n9gaiszv9z:1",3,0,420,520],["mxfp2n9gaiszv9z:0",2,0,420,520],["mxfp2n9d3wysufv:0",0,4,600,700],["mxfp2n9d17mkrtr:1",2,4,600,700],["mxfp2n9d17mkrtr:0",1,4,600,700],["mxfp2n9kw6z9nx8:1",0,0,420,470],["mxfp2n9kw6z9nx8:0",0,1,470,520],["mxfp2n9kv217idy:1",0,2,520,570],["mxfp2n9kv217idy:0",0,4,600,650],["mxfp2n9o6nxk9vu:2",1,0,420,470],["mxfp2n9msljoha6:2",1,0,420,470],["mxfp2n9d8ozre20:1",4,5,650,700],["mxfp2n9d8ozre20:0",4,4,600,650],["mxfp2n9tgd07gcy:0",4,6,700,800],["mxfp2n9so10l3gt:0",4,2,520,570],["mxfp2n9onoayxbn:1",4,5,650,700],["mxfp2n9onoayxbn:0",3,4,600,650],["mxfp2n9o5tpm3hj:0",4,2,520,570],["mxfp2n9krfw3ezw:1",1,1,470,520],["mxfp2n9k766i2i7:1",1,7,750,800],["mxfp2n9f9u3dz07:1",1,0,420,520],["mxfp2n9f9u3dz07:0",0,1,470,570],["mxfp2n9mrd7ao2x:0",4,4,600,650],["mxfp2n9m82it0q9:0",4,5,650,700],["mxfp2n9hoq1b7yb:0",3,0,420,470],["mxfp2n9hnjogxz4:0",3,7,750,800],["mxfp2n9hd2i0w27:0",3,1,470,520],["mxfp2n9h3qpbr0k:0",3,4,600,650],["mxfp2n9h19s3uwy:1",3,6,700,750],["mxfp2n9h19s3uwy:0",3,5,650,700],["mxfp2n9m9u9f5oc:0",2,5,650,700],["mxfp2n9m45b76g2:1",4,2,520,570],["mxfp2n9m45b76g2:0",3,5,650,700],["mxfp2n9twu52txx:0",3,4,600,750],["mxfp2n9ppizybw6:0",2,4,600,700],["mxfp2n9p8ah5tbo:0",0,4,600,700],["mxfp2n9ibevb4sa:1",0,1,470,570],["mxfp2n9ibevb4sa:0",3,0,420,520],["mxfp2n9i17fgxc7:1",4,1,470,570],["mxfp2n9i17fgxc7:0",1,1,470,570],["mxfp2n9rt18e54t:0",0,6,700,800],["mxfp2n9rmuavg84:0",1,6,700,800],["mxfp2n9tggpd80n:1",4,5,650,700],["mxfp2n9tgd07gcy:1",2,7,750,800],["mxfp2n9epm3fgu9:1",3,0,420,520],["mxfp2n9epm3fgu9:0",0,0,420,520],["mxfp2n9e8metj9r:2",1,0,420,520],["mxfp2n9e8metj9r:1",4,1,470,570],["mxfp2n9e8metj9r:0",2,0,420,520],["mxfp2n9aue1omtn:1",0,4,600,700],["mxfp2n9aue1omtn:0",2,4,600,700],["mxfp2n9dvlqfucp:0",0,2,520,570],["mxfp2n9d3wysufv:2",2,2,520,570],["mxfp2n9d3wysufv:1",1,2,520,570],["mxfp2n9d2cm877j:0",2,6,700,750],["mxfp2n9bkml75tv:2",3,5,650,700],["mxfp2n9a7s6rx8s:0",4,0,420,520],["mxfp2n9s13utuya:2",0,5,650,700],["mxfp2n9frrtznpe:2",1,2,520,570],["mxfp2n9frrtznpe:1",0,7,750,800],["mxfp2n9f5yjozkf:0",0,6,700,750],["mxfp2n9thi5v8eo:1",2,6,700,800],["mxfp2n9thi5v8eo:0",1,6,700,800],["mxfp2n9sn04ti29:1",2,4,600,700],["mxfp2n9sn04ti29:0",0,4,600,700],["mxfp2n9sj2keu0m:1",1,4,600,700],["mxfp2n9sj2keu0m:0",0,6,700,800],["mxfp2n9j97s655f:1",1,4,600,700],["mxfp2n9j97s655f:0",0,6,700,800],["mxfp2n9j4w2hpvg:1",2,4,600,700],["mxfp2n9j4w2hpvg:0",0,4,600,700],["mxfp2n9j3gbhie6:1",1,6,700,800],["mxfp2n9j3gbhie6:0",3,4,600,700],["mxfp2n9uxp02so7:0",3,6,700,800],["mxfp2n9ulx8byp6:2",1,6,700,800],["mxfp2n9ulx8byp6:1",4,6,700,800],["mxfp2n9ulx8byp6:0",0,6,700,800],["mxfp2n9udku3nbw:2",4,4,600,700],["mxfp2n9udku3nbw:1",3,4,600,700],["mxfp2n9udku3nbw:0",2,4,600,700],["mxfp2n9rt18e54t:1",1,2,520,570],["mxfp2n9rmuavg84:1",0,2,520,570],["mxfp2n9pulk6tmr:2",2,7,750,800],["mxfp2n9ppizybw6:1",0,2,520,570],["mxfp2n9igua0ur1:3",4,0,420,470],["mxfp2n9igua0ur1:2",3,2,520,570],["mxfp2n9igua0ur1:1",1,0,420,470],["mxfp2n9igua0ur1:0",0,0,420,470],["mxfp2n9rsa2jsjz:1",1,1,470,520],["mxfp2n9rll82v4z:1",0,1,470,520],["mxfp2n9qon8jaf3:1",4,2,520,570],["mxfp2n9qon8jaf3:0",3,6,700,750],["mxfp2n9qk536q45:1",3,7,750,800],["mxfp2n9qk536q45:0",4,0,420,470],["mxfp2n9qhdj80tv:1",4,6,700,750],["mxfp2n9qhdj80tv:0",4,5,650,700],["mxfp2n9qcl7kt22:1",4,7,750,800],["mxfp2n9qcl7kt22:0",4,4,600,650],["mxfp2n9qamu8jex:1",3,5,650,700],["mxfp2n9qamu8jex:0",3,4,600,650],["mxfp2n9qn95ptp6:1",3,0,420,470],["mxfp2n9qn95ptp6:0",3,2,520,570],["mxfp2n9qe3xt9oo:1",4,1,470,520],["mxfp2n9qe3xt9oo:0",3,1,470,520],["mxfp2n9nra0tley:1",2,5,650,750],["mxfp2n9nra0tley:0",1,0,420,520],["mxfp2n9gwkr7p7d:0",4,1,470,570],["mxfp2n9gie55ff2:0",2,6,700,800],["mxfp2n9ghp7jmde:0",4,6,700,800],["mxfp2n9g6e2msv4:0",2,0,420,520],["mxfp2n9fy1lvd20:0",1,2,520,570],["mxfp2n9epm3fgu9:3",4,0,420,470],["mxfp2n9aue1omtn:2",3,2,520,570],["mxfp2n9ahd1iva1:0",1,4,600,650],["mxfp2n9gn1gyuyk:0",3,6,700,800],["mxfp2n9fzlnrftm:1",0,2,520,570],["mxfp2n9a7s6rx8s:2",1,5,650,700],["mxfp2n9oshur068:1",4,6,700,800],["mxfp2n9oshur068:0",3,6,700,800],["mxfp2n9j97s655f:2",3,7,750,800],["mxfp2n9j4w2hpvg:2",2,7,750,800],["mxfp2n9j3gbhie6:2",2,6,700,750],["mxfp2n9oskhn2ui:1",2,6,700,800],["mxfp2n9o36nkq23:1",4,4,600,700],["mxfp2n9o36nkq23:0",3,4,600,700],["mxfp2n9uxp02so7:4",2,7,750,800],["mxfp2n9uxp02so7:3",1,5,650,700],["mxfp2n9thi5v8eo:2",3,2,520,570],["mxfp2n9tc32nb86:0",0,2,520,570],["mxfp2n9sn04ti29:2",1,2,520,570],["mxfp2n9sj2keu0m:2",3,7,750,800],["mxfp2n9ns579sed:2",1,7,750,800],["mxfp2n9ns579sed:1",1,2,520,570],["mxfp2n9n9ewetum:2",2,4,600,650],["mxfp2n9gwkr7p7d:1",3,1,470,520],["mxfp2n9gvx02ctw:0",4,0,420,470],["mxfp2n9gm0ycj95:0",3,0,420,470],["mxfp2n9gie55ff2:1",4,4,600,650],["mxfp2n9ghp7jmde:1",2,2,520,570],["mxfp2n9g6e2msv4:1",3,4,600,650],["mxfp2n9hcbxhir2:0",3,2,520,570],["mxfp2n9gn1gyuyk:1",2,4,600,650],["mxfp2n9ot9whzuy:1",4,1,470,520],["mxfp2n9ot9whzuy:0",2,1,470,520],["mxfp2n9op91ojtd:1",4,2,520,570],["mxfp2n9op91ojtd:0",2,4,600,650],["mxfp2n9oab1no20:1",3,2,520,570],["mxfp2n9oab1no20:0",1,4,600,650],["mxfp2n9o062my9d:1",1,1,470,520],["mxfp2n9o062my9d:0",2,2,520,570],["mxfp2n9pnr4drcg:0",1,2,520,570],["mxfp2n9vo47momy:0",4,4,600,700],["mxfp2n9vj6i086g:0",0,4,600,700],["mxfp2n9vfhjftz6:0",3,5,650,750],["mxfp2n9vesx01gc:0",0,6,700,800],["mxfp2n9uz6zy6xa:0",4,6,700,800],["mxfp2n9l5u7yiyh:0",3,6,700,800],["mxfp2n9vo47momy:1",2,2,520,570],["mxfp2n9vj6i086g:1",1,0,420,470],["mxfp2n9vfhjftz6:1",2,7,750,800],["mxfp2n9vesx01gc:1",2,0,420,470],["mxfp2n9ubesyngt:0",3,5,650,700],["mxfp2n9lwqs3wc1:2",1,1,470,520],["mxfp2n9lwqs3wc1:1",0,0,420,470],["mxfp2n9lwqs3wc1:0",2,0,420,470],["mxfp2n9lw2s4uia:1",4,4,600,650],["mxfp2n9lw2s4uia:0",1,7,750,800],["mxfp2n9lu9hhncg:2",2,4,600,650],["mxfp2n9lu9hhncg:1",0,7,750,800],["mxfp2n9lu9hhncg:0",1,4,600,650],["mxfp2n9li0q1hqt:2",1,6,700,750],["mxfp2n9li0q1hqt:1",4,1,470,520],["mxfp2n9li0q1hqt:0",0,2,520,570],["mxfp2n9ld1rfu43:2",1,5,650,700],["mxfp2n9ld1rfu43:1",3,0,420,470],["mxfp2n9ld1rfu43:0",2,6,700,750],["mxfp2n9laam2esa:2",2,2,520,570],["mxfp2n9laam2esa:1",0,4,600,650],["mxfp2n9laam2esa:0",3,2,520,570],["mxfp2n9l5u7yiyh:1",4,5,650,700],["mxfp2n9l2adbiu6:2",4,2,520,570],["mxfp2n9l2adbiu6:1",1,0,420,470],["mxfp2n9l2adbiu6:0",2,7,750,800],["mxfp2n9kn9np5bn:2",2,1,470,520],["mxfp2n9kn9np5bn:1",0,1,470,520],["mxfp2n9kn9np5bn:0",4,7,750,800],["mxfp2n9ljrugvr9:2",3,1,470,520],["mxfp2n9ljrugvr9:1",2,5,650,700],["mxfp2n9ljrugvr9:0",4,6,700,750],["mxfp2n9k7bx8aff:2",4,0,420,470],["mxfp2n9k7bx8aff:1",1,2,520,570],["mxfp2n9k7bx8aff:0",0,5,650,700],["mxfp2n9k6x4537g:1",1,4,600,650],["mxfp2n9k6x4537g:0",1,5,650,700],["mxfp2n9a8kw6bc7:1",1,6,700,800],["mxfp2n9hghucy1i:2",1,2,520,570],["mxfp2n9ob6wmq51:1",4,4,600,650],["mxfp2n9rsa2jsjz:0",0,4,600,700],["mxfp2n9bkml75tv:1",0,6,700,800],["mxfp2n9a7s6rx8s:1",0,6,700,800],["mxfp2n9bkml75tv:0",1,4,600,700],["mxfp2n9a1jq4s4x:0",1,6,700,800],["mxfp2n9a1jq4s4x:1",3,6,700,800],["mxfp2n9tnp9kyz2:0",0,5,650,800],["mxfp2n9a8kw6bc7:0",2,6,700,800],["mxfp2n9mmwredje:0",3,6,700,800],["mxfp2n9mmwredje:3",4,7,750,800],["mxfp2n9stpnt9ks:0",0,6,700,800],["mxfp2n9rll82v4z:0",1,4,600,700],["mxfp2n9s13utuya:0",1,6,700,800],["mxfp2n9oskhn2ui:0",1,6,700,800],["mxfp2n9stpnt9ks:1",4,4,600,700],["mxfp2n9s13utuya:1",4,6,700,800],["mxfp2n9pulk6tmr:0",0,6,700,750],["mxfp2n9p3dpwie9:1",0,7,750,800],["mxfp2n9m9s2bi1d:0",2,6,700,800],["mxfp2n9krfw3ezw:0",1,6,700,750],["mxfp2n9nra0tley:2",3,2,520,570],["mxfp2n9lw2s4uia:2",3,4,600,650],["mxfp2n9o5tpm3hj:1",3,5,650,700],["mxfp2n9ns579sed:3",3,7,750,800],["mxfp2n9f9t9v0jp:0",0,0,420,470],["mxfp2n9egn4snk0:1",0,0,420,520],["mxfp2n9es5ryuyg:4",0,4,600,650],["mxfp2n9e5giifcx:1",1,0,420,520],["mxfp2n9es5ryuyg:3",1,4,600,650],["mxfp2n9e5giifcx:0",2,0,420,520],["mxfp2n9egn4snk0:2",2,2,520,570],["mxfp2n9dc27gvqo:1",2,4,600,700],["mxfp2n9egn4snk0:0",3,1,470,570],["mxfp2n9ob6wmq51:0",3,2,520,570],["mxfp2n9es5ryuyg:0",3,4,600,650],["mxfp2n9e5giifcx:2",0,2,520,570],["mxfp2n9dc27gvqo:0",3,5,650,750],["mxfp2n9hki5xbmp:1",4,2,520,570],["mxfp2n9hghucy1i:0",4,4,600,700],["mxfp2n9hki5xbmp:0",1,5,650,750],["mxfp2n9hki5xbmp:2",4,6,700,750],["mxfp2n9m9s2bi1d:1",0,5,650,750],["mxfp2n9m9s2bi1d:2",4,5,650,700],["mxfp2n9d54v71bj:0",4,0,420,470],["mxfp2n9dtyon0yy:1",4,2,520,570],["mxfp2n9a4y49tsc:0",2,0,420,470],["mxfp2n9o6nxk9vu:0",0,0,420,520],["mxfp2n9frrtznpe:0",0,4,600,700],["mxfp2n9n9ewetum:1",1,4,600,700],["mxfp2n9tggpd80n:0",2,5,650,750],["mxfp2n9pulk6tmr:1",3,6,700,750],["mxfp2n9uz6zy6xa:1",2,1,470,570],["mxfp2n9o6nxk9vu:1",3,0,420,520],["mxfp2n9mopfdqui:0",4,0,420,470],["mxfp2n9a4y49tsc:1",4,1,470,520],["mxfp2n9sm09tyh3:1",4,1,470,520],["mxfp2n9bwqrm853:1",1,0,420,470],["mxfp2n9sm09tyh3:0",1,0,420,520],["mxfp2n9b4clyjp0:0",1,1,470,570],["mxfp2n9k766i2i7:0",1,2,520,570],["mxfp2n9p3dpwie9:2",2,2,520,570],["mxfp2n9b4clyjp0:1",2,2,520,570],["mxfp2n9fzlnrftm:0",2,2,520,570],["mxfp2n9bwqrm853:0",0,0,420,520],["mxfp2n9b2nvfxel:1",0,2,520,570],["mxfp2n9b2nvfxel:0",2,0,420,520],["mxfp2n9c1u0ie3v:0",1,0,420,520],["mxfp2n9afxnkonk:1",3,1,470,520],["mxfp2n9chm6kdxd:0",3,0,420,520],["mxfp2n9chm6kdxd:1",4,0,420,520],["mxfp2n9dtyon0yy:0",4,1,470,520],["mxfp2n9p8ah5tbo:1",2,0,420,470],["mxfp2n9ns579sed:0",2,1,470,570],["mxfp2n9chm6kdxd:2",0,0,420,470],["mxfp2n9c1u0ie3v:2",0,1,470,520],["mxfp2n9c1u0ie3v:1",2,0,420,520],["mxfp2n9afxnkonk:0",4,0,420,470],["mxfp2n9a47juzez:0",3,0,420,470],["mxfp2n9mmwredje:2",4,6,700,750]]};
 
 function approvedDayLoads() {
@@ -1838,7 +2062,10 @@ function renderSchedule() {
   const groupsInSchool=new Set(schoolGroups(source).map(group=>group.id));
   const total=source.loads.reduce((sum,load)=>sum+(groupsInSchool.has(load.group)&&Number.isInteger(load.count)&&load.count>0 ? load.count : 0),0);
   const assigned=(draft ? reviewed.valid.filter(row=>row.school===school) : schoolSessions).reduce((sum,row)=>sum+row.slots.length,0);
-  const actions = (draft && selected ? btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!!worker}) : '') + btn('Imprimir / PDF','print',{icon:'print',disabled:!currentTurn || !filtered.length || !!move}) + (draft ? btn(worker ? 'Cancelar generación' : 'Generar horario','generate',{icon:'play',class:'primary',disabled:!db.loads.length}) : btn('Duplicar como borrador','duplicate',{class:'primary'}));
+  const actions = (draft && selected ? btn('Importar horarios desde PDF','pdf-import',{icon:'clipboard',disabled:!!worker}) : '')
+    + btn('Imprimir vista','print',{icon:'print',disabled:!currentTurn || !filtered.length || !!move})
+    + btn('Descargar PDF','schedule-pdf-export',{icon:'download',disabled:!selected || !schoolSessions.length || !!move})
+    + (draft ? btn(worker ? 'Cancelar generación' : 'Generar horario','generate',{icon:'play',class:'primary',disabled:!db.loads.length}) : btn('Duplicar como borrador','duplicate',{class:'primary'}));
   const heading = labeled('Horarios escolares', 'Genera, revisa y ajusta la semana de cada grupo y docente.', actions);
   if (!selected) return heading + panel('Configura tu primer plantel', `<div class="panel-body"><p class="hint">Agrega una escuela y su turno para empezar a registrar grupos y docentes.</p></div>`, btn('Agregar escuela','edit-schools',{class:'primary'}));
   const filters = `<div class="filters screen-only"><label>Turno<select id="turn-filter">${options(turns,turn)}</select></label><label>Consultar por<select id="view-filter">${options([{id:'group',name:'Grupo'},{id:'teacher',name:'Docente'},{id:'space',name:'Espacio'},{id:'technologyRoom',name:'Aula de Tecnología'},{id:'school',name:'Plantel'}],view)}</select></label>${list.length ? `<label>${{group:'Grupo',teacher:'Docente',space:'Espacio'}[view]}<select id="item-filter">${options(list,item)}</select></label>` : ''}<label>Versión<select id="version-filter">${options([{id:'draft',label:'Borrador'},...versions],version,row=>row.label)}</select></label>${draft ? `<label>Preferencia<select id="preference">${options([{id:'spread',name:'Repartir sesiones'},{id:'gaps',name:'Reducir huecos'},{id:'days',name:'Concentrar días'}],preference)}</select></label>`:''}</div>`;
@@ -2683,6 +2910,7 @@ $('#form').addEventListener('submit',event=>{
 
 document.addEventListener('change',({target})=>{
   const value=target.value;
+  if (target.name==='report-kind'||target.name==='report-turn') { updatePdfReportTargets(); return; }
   if (target.name==='grade-teacher'||target.name==='grade-destination') $('#grade-options').textContent='';
   if (target.id==='technology-teacher') {
     technologyTeacher=value;
@@ -2719,6 +2947,7 @@ document.addEventListener('click',event=>{
     demo:()=>{ stopWorker(); mode=mode==='demo'?'real':'demo'; localStorage.setItem(key('mode'),mode); db=read(mode); school=db.schools[0]?.id; turn=''; item=''; version='draft'; loadItem=''; result=undefined; history=[]; future=[]; pickPage('horario'); if(mode==='demo'&&db.loads.length&&!db.sessions.length) generate(); },
     scope:()=>modal('Funciones de esta versión','<h3>Disponibles</h3><p class="hint">Configuración de planteles, cargas, disponibilidad, motor de horarios, edición, versiones y bitácora local, impresión y PDF.</p><h3 class="hint">Pendientes</h3><p class="hint">Importación y exportación Excel, comparación de propuestas, cuentas por rol, sincronización entre dispositivos e instalación como PWA.</p>'),
     cfg:()=>{cfg=id;render();}, generate, validate:validateDraft, publish, duplicate, print:()=>window.print(),
+    'schedule-pdf-export':openSchedulePdfExport,
     'open-version':()=>{version=id;pickPage('horario');},
     'continue-generation':()=>generate(true),
     'review-pending-availability':reviewAvailabilityOptions,
