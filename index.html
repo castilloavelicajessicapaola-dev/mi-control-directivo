@@ -131,6 +131,7 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
   const model = { schools: index('schools'), turns: index('turns'), teachers: index('teachers'), groups: index('groups'), rooms: index('rooms'), subjects: index('subjects'), loads: index('loads'), tasks: {}, loadSlots:new Map(), doubleTargets:new Map(), errors: [], invalidLoads: [], invalidTurns: new Set() };
   model.tripleSubjects=new Set(data.subjects.filter(allowsTechnologyTriple).map(subject=>subject.id));
   model.capacityErrors=[];
+  model.groupCapacityErrors=[];
   model.tripleExceptions = data.tripleExceptions ?? [];
   const minutes = value => { const [h, m] = value.split(':').map(Number); return h * 60 + m; };
   for (const turn of data.turns) {
@@ -230,8 +231,14 @@ function createModel(data, plans=savedBlockPlans(data.sessions??[])) {
       }
     }
   }
-  for (const entry of [...quotas.values(), ...occupied.values()]) {
+  for (const entry of quotas.values()) {
     if (entry.count > entry.max) model.errors.push(`${entry.name}: tiene ${entry.count} módulos asignados y admite ${entry.max}.`);
+  }
+  for (const entry of occupied.values()) {
+    if (entry.count <= entry.max) continue;
+    const issue=`${entry.name}: tiene ${entry.count} módulos asignados y admite ${entry.max}.`;
+    model.groupCapacityErrors.push(issue);
+    model.errors.push(issue);
   }
   return model;
 }
@@ -1284,13 +1291,17 @@ function applyGeneratedProposal() {
   const checked=review(candidate,proposal);
   const keepsLocks=db.sessions.filter(row=>row.locked).every(old=>checked.valid.some(row=>row.locked&&
     row.load===old.load&&row.teacher===old.teacher&&row.room===old.room&&row.day===old.day&&row.start===old.start&&row.end===old.end));
-  if (!keepsLocks||checked.errors.length||candidate.errors.some(error=>!candidate.capacityErrors.includes(error))) {
+  if (!keepsLocks||checked.errors.length||hasBlockingProposalErrors(candidate)) {
     notify('La propuesta ya no es compatible. Vuelve a validar el borrador.');
     return;
   }
   const action=result.readyToApply ? 'Aplicó el horario completo' : 'Aplicó una propuesta parcial';
   setSessions(checked.valid,action);
   validateDraft();
+}
+
+function hasBlockingProposalErrors(model) {
+  return model.errors.some(error=>!model.capacityErrors.includes(error)&&!model.groupCapacityErrors.includes(error));
 }
 
 function scheduleSource() {
@@ -1973,8 +1984,11 @@ function scheduleResultMarkup(result) {
   const summary=modules ? modules+(result.invalidLoads?.length ? '' : sessions) : 'Asignaciones pendientes';
   const details=groups.length||extras.length ? `<details open><summary>${summary}</summary><ul>${extras.map(text=>`<li>${esc(text)}</li>`).join('')}${groups.join('')}</ul></details>` : '';
   const errors=result.errors.length ? `<ul>${result.errors.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>` : '';
-  const apply=!result.validation&&result.revision===db.version&&(result.readyToApply||result.status!=='complete')&&result.sessions.length&&!result.errors.some(error=>error.includes('admite')) ?
+  const hasProposal=!result.validation&&result.revision===db.version&&(result.readyToApply||result.status!=='complete')&&result.sessions.length;
+  const proposalModel=hasProposal ? createModel({...db,sessions:result.sessions}) : undefined;
+  const apply=proposalModel&&!hasBlockingProposalErrors(proposalModel) ?
     btn(result.readyToApply?'Usar propuesta completa':'Usar propuesta parcial','use-generated-schedule',{class:'small',disabled:!!worker}) : '';
+  const capacityNotice=apply&&proposalModel.groupCapacityErrors.length ? '<p class="hint">Puedes guardar la propuesta parcial con la disponibilidad actual. Corrige la carga de los grupos antes de publicar el horario.</p>' : '';
   const compare=result.revision===db.version&&(result.relocationAdvice?.sessions||!result.validation&&result.sessions.length) ?
     btn('Comparar con el borrador','compare-schedule-proposal',{class:'small',disabled:!!worker}) : '';
   const retry=result.rank&&result.status!=='complete'&&result.sessions.length ?
@@ -1994,7 +2008,7 @@ function scheduleResultMarkup(result) {
   const recovery=result.recoveryIssues?.length ? `<details><summary>Por qué se adaptó la propuesta guardada</summary><ul>${
     result.recoveryIssues.map(text=>`<li>${esc(text)}</li>`).join('')}</ul></details>` : '';
   const title=result.readyToApply ? 'Propuesta completa disponible' : statusText[result.status];
-  return `<div class="notice"><strong>${title}</strong>${errors}${details}${recovery}${advice}${relocations}<div class="inline">${retry}${compare}${apply}${availability}${reviewMoves}${searchClosure}${confirmClosure}${diagnostic}</div></div>`;
+  return `<div class="notice"><strong>${title}</strong>${errors}${capacityNotice}${details}${recovery}${advice}${relocations}<div class="inline">${retry}${compare}${apply}${availability}${reviewMoves}${searchClosure}${confirmClosure}${diagnostic}</div></div>`;
 }
 
 let technologyTeacher = '';
@@ -2104,6 +2118,10 @@ function renderSchedule() {
   const summary = technologyView ? (technologyRoom ? `<div class="summary">${metric('layers',new Set(filtered.map(row=>row.group)).size,'Grupos con reserva')}${metric('users',new Set(filtered.map(row=>row.teacher)).size,'Docentes con reserva')}${metric('clipboard',`${occupied} / ${capacity}`,'Módulos ocupados del turno')}</div>` : '') : `<div class="summary">${metric('layers',schoolGroups(source).length,'Grupos del plantel')}${metric('users',source.teachers.filter(row => row.contracts[school]).length,'Docentes del plantel')}${metric('clipboard',draft ? `${assigned} / ${total}` : assigned,'Módulos programados')}</div>`;
   const notices = [];
   if (worker) notices.push('<div class="notice" role="status">Buscando un horario compatible con la carga y las restricciones…</div>');
+  if (draft&&!worker&&reviewed.errors.length) {
+    const incompatible=schoolSessions.reduce((sum,row)=>sum+row.slots.length,0)-assigned;
+    if (incompatible>0) notices.push(`<div class="notice"><strong>${incompatible} ${incompatible===1?'módulo del borrador necesita':'módulos del borrador necesitan'} revisión</strong><p class="hint">La cuadrícula conserva los horarios guardados. Para incorporar la disponibilidad actual, genera un horario y usa la propuesta compatible.</p></div>`);
+  }
   const authorized=draft ? approvedDayLoads() : null;
   if (authorized) {
     if (authorized.some(load=>load.distinctDays)) {
